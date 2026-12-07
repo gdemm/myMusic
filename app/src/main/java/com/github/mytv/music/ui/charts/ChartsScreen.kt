@@ -643,8 +643,8 @@ private fun ChartCardRow(
             subtitle = chart.updateFrequency.ifBlank { provider },
             onClick = { onOpen(chart) },
             modifier = itemModifier,
-            coverShape = MaterialShapes.Arch.toShape(),
-            aspect = 1.12f,
+            coverShape = RoundedCornerShape(20.dp),
+            aspect = 1f,
         )
     }
 }
@@ -885,7 +885,6 @@ internal fun buildChartHeroItems(charts: List<TopList>, provider: String, action
             secondaryLabel = "查看榜单",
             onSecondary = { actions.openChart(chart) },
             onClick = { actions.openChart(chart) },
-            arch = true,
         )
     }
 

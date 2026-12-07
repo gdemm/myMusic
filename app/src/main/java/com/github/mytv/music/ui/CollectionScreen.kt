@@ -51,7 +51,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -825,11 +824,11 @@ private fun PosterViewToggle(onClick: () -> Unit, size: androidx.compose.ui.unit
     }
 }
 
-/** 封面：榜单用 Arch 裁切做装饰，歌单 28dp 圆角，专辑 16dp 圆角（与平台封面观感一致）。 */
+/** 封面：榜单 20dp 圆角方形，歌单 28dp 圆角，专辑 16dp 圆角（与平台封面观感一致）。 */
 @Composable
 private fun CollectionCover(collection: CollectionUiState, large: Boolean) {
     val (size, shape) = when (collection.kind) {
-        CollectionKind.Chart -> (if (large) DpSize(240.dp, 270.dp) else DpSize(150.dp, 170.dp)) to MaterialShapes.Arch.toShape()
+        CollectionKind.Chart -> (if (large) DpSize(240.dp, 240.dp) else DpSize(150.dp, 150.dp)) to (RoundedCornerShape(20.dp) as Shape)
         CollectionKind.Album -> (if (large) DpSize(240.dp, 240.dp) else DpSize(140.dp, 140.dp)) to (RoundedCornerShape(16.dp) as Shape)
         // 歌手头像用圆形，和专辑、歌单的方形封面分开
         CollectionKind.Artist -> (if (large) DpSize(240.dp, 240.dp) else DpSize(140.dp, 140.dp)) to (CircleShape as Shape)
