@@ -1,0 +1,53 @@
+name: Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f | head -1)
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: chmod +x ./gradlew && ./gradlew :app:assembleFullDebug --no-daemon --max-workers=1 -Porg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Boot emulator, install APK, run Maestro screenshot flow
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            APK=$(ls app/build/outputs/apk/full/debug/*.apk | head -1); echo "installing $APK"; timeout 180 adb install -r "$APK"
+            timeout 20 adb shell pm grant com.mytv.mymusic android.permission.POST_NOTIFICATIONS; true
+            timeout 20 adb shell am force-stop com.google.android.apps.nexuslauncher; true
+            timeout 900 "$HOME/.maestro/bin/maestro" test .maestro/mymusic.yaml || true
+            mkdir -p shots-out; timeout 30 adb logcat -d > shots-out/logcat.txt 2>&1; true
+            find "$HOME/.maestro" . -name "*.png" -exec cp {} shots-out/ \; 2>/dev/null; ls -la shots-out/
+      - name: Upload emulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: mymusic-screenshots, path: shots-out/, if-no-files-found: warn }

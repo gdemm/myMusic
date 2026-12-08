@@ -1,0 +1,63 @@
+appId: com.mytv.mymusic
+name: myMusic exploratory pages
+---
+# 探索版：先摸清页面结构，所有入口点不到就跳过
+- launchApp
+- waitForAnimationToEnd:
+    timeout: 10000
+- tapOn:
+    text: "Wait"
+    optional: true
+- tapOn:
+    text: "同意|允许|知道了|跳过|以后再说"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: shots/01-home
+# 歌单页
+- tapOn:
+    text: "歌单"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 4000
+- tapOn:
+    text: "Wait"
+    optional: true
+- takeScreenshot: shots/02-playlists
+# 搜索页
+- tapOn:
+    text: "搜索"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 4000
+- takeScreenshot: shots/03-search
+- pressKey: Back
+- waitForAnimationToEnd:
+    timeout: 2000
+# 我的页
+- tapOn:
+    text: "我的"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 4000
+- takeScreenshot: shots/04-mine
+# 设置入口在「我的」页右上角（图标，无文字，点右上角试试）
+- tapOn:
+    point: "92%, 8%"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 4000
+- tapOn:
+    text: "Wait"
+    optional: true
+- takeScreenshot: shots/05-settings
+- pressKey: Back
+- waitForAnimationToEnd:
+    timeout: 2000
+# 回到榜单页
+- tapOn:
+    text: "榜单"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 4000
+- takeScreenshot: shots/06-charts
