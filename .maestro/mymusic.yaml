@@ -13,6 +13,11 @@ name: myMusic exploratory pages
     optional: true
 - waitForAnimationToEnd:
     timeout: 5000
+- tapOn:
+    text: "暂不更新"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: shots/01-home
 # 歌单页
 - tapOn:
@@ -34,7 +39,12 @@ name: myMusic exploratory pages
 - pressKey: Back
 - waitForAnimationToEnd:
     timeout: 2000
-# 我的页
+# 我的页（先关掉可能弹出的更新提示；它会挡住底部导航）
+- tapOn:
+    text: "暂不更新"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 1000
 - tapOn:
     text: "我的"
     optional: true
@@ -42,6 +52,9 @@ name: myMusic exploratory pages
     timeout: 4000
 - takeScreenshot: shots/04-mine
 # 设置入口在「我的」页右上角（图标，无文字，点右上角试试）
+- tapOn:
+    text: "暂不更新"
+    optional: true
 - tapOn:
     point: "92%, 8%"
     optional: true
