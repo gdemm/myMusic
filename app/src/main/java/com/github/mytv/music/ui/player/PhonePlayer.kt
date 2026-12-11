@@ -93,6 +93,7 @@ import kotlin.math.roundToInt
 
 /**
  * 手机播放页：顶栏（收起、音源胶囊、更多）→ 形状封面 → 标题 → 两行歌词 → 波浪进度 → 连接按钮组 → 浮动工具栏。
+ * 更多菜单只在顶栏一处，底部工具栏只放歌词、队列、定时、伴唱和换源。
  * 没有同步歌词时两行歌词那块不占位（收起有过渡）。
  * 歌词页里封面沿空间弹簧缩到左上角并形变成圆；空闲 4 秒后顶栏、按钮组、工具栏淡出，歌词扩成三行，进度变成细线，
  * 淡出的进度条拉平、两行预览的逐字填色停住，看不见的动画不再逐帧跑。
@@ -196,9 +197,7 @@ internal fun PhonePlayer(
                         duration = duration,
                         playing = playing,
                         sleep = sleep,
-                        deepLink = deepLink,
                         actions = actions,
-                        floatingLyrics = floatingLyrics,
                         idle = idle,
                         blocked = lyricsMode,
                         alpha = chromeAlpha,
@@ -208,7 +207,6 @@ internal fun PhonePlayer(
                         onOpenQueue = onOpenQueue,
                         onOpenTimer = onOpenTimer,
                         onOpenSource = onOpenSource,
-                        onAddToPlaylist = onAddToPlaylist,
                         short = short,
                     )
                 }
@@ -417,9 +415,10 @@ internal fun phoneArtistText(
     activeSong: () -> Song?,
     onOpen: (String, Song) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
-    append(shown.artist)
+    append(shown.displayArtist)
+    val showsUploader = shown.source == "bilibili" && shown.uploader.isNotBlank()
     // 淡出的旧歌手行只显示文字。点按若跨过切歌，也不能用旧歌的音源跳转。
-    if (shown.isLive || shown != activeSong()) return@buildAnnotatedString
+    if (shown.isLive || showsUploader || shown != activeSong()) return@buildAnnotatedString
     artistNameRanges(shown.artist).forEach { range ->
         val name = shown.artist.substring(range)
         addLink(
@@ -580,9 +579,7 @@ private fun PhoneControls(
     duration: Long,
     playing: Boolean,
     sleep: SleepTimerState,
-    deepLink: String,
     actions: MusicActions,
-    floatingLyrics: Boolean,
     idle: IdleState,
     blocked: Boolean,
     alpha: () -> Float,
@@ -592,7 +589,6 @@ private fun PhoneControls(
     onOpenQueue: () -> Unit,
     onOpenTimer: () -> Unit,
     onOpenSource: () -> Unit,
-    onAddToPlaylist: () -> Unit,
     short: Boolean = false,
 ) {
     IdleGuard(idle, blocked, Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha() }) {
@@ -625,7 +621,6 @@ private fun PhoneControls(
                     ToolbarSleepButton(sleep, onOpenTimer)
                     com.github.mytv.music.ui.karaoke.ToolbarVocalButton()
                     ToolbarSourceButton(onOpenSource)
-                    MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
                 }
             }
         }
@@ -734,7 +729,7 @@ private fun PhoneLyricsPage(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            song.artist,
+                            song.displayArtist,
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,

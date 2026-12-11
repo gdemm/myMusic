@@ -111,6 +111,7 @@ import com.github.mytv.music.ui.components.SelectionActionDock
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
 import com.github.mytv.music.ui.library.libraryRoutes
+import com.github.mytv.music.ui.stats.statsRoutes
 import com.github.mytv.music.ui.player.LocalPlayerBottomChrome
 import com.github.mytv.music.ui.player.LocalLyricFont
 import com.github.mytv.music.ui.player.LyricFonts
@@ -533,6 +534,7 @@ fun MyMusicApp(model: MusicViewModel) {
                                 com.github.mytv.music.ui.artist.artistRoutes(this, app)
                                 searchRoutes(app)
                                 libraryRoutes(app)
+                                statsRoutes(app)
                                 settingsRoutes(app)
                             }
                         }
@@ -668,6 +670,7 @@ fun MyMusicApp(model: MusicViewModel) {
                 com.github.mytv.music.ui.karaoke.KaraokeUi.openStage()
             }
             com.github.mytv.music.ui.karaoke.KaraokeUi.resume = actions::ensurePlaying
+            com.github.mytv.music.ui.CoverExportUi.save = actions::saveCover
         }
         // 伴唱面板：播放页工具栏、电视控制条、K 歌页共用
         if (com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen) {

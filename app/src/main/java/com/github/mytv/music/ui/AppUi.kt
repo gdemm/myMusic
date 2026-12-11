@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -115,6 +116,7 @@ import com.github.mytv.music.aggregate.CanonicalTrack
 import com.github.mytv.music.aggregate.PlaybackMode
 import com.github.mytv.music.aggregate.TrackSource
 import com.github.mytv.music.aggregate.availabilityOf
+import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.AudioQualityNetwork
 import com.github.mytv.music.data.CrossfadeAnimation
 import com.github.mytv.music.data.CrossfadeMode
@@ -125,6 +127,8 @@ import com.github.mytv.music.data.SearchKind
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.stats.StatsFormat
+import com.github.mytv.music.data.stats.StatsPeriod
 import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.sync.SyncStrategy
 import com.github.mytv.music.data.update.InstallResult
@@ -266,6 +270,11 @@ class MusicActions(private val model: MusicViewModel) {
         cookie: String,
     ) = model.saveFavoriteSync(providerId, mode, playlist, cookie)
     fun download(song: Song) = model.download(song)
+    fun saveCover(song: Song) = model.saveCover(song)
+    /** 多选批量：把选中歌曲的封面都存进相册。 */
+    fun saveCovers(songs: List<Song>) = model.saveCovers(songs)
+    /** 搜索结果批量存封面。 */
+    fun saveTrackCovers(tracks: List<CanonicalTrack>) = model.saveTrackCovers(tracks)
     /** 收藏到平台账号（汽水的「我喜欢的音乐」）；平台没实现或没登录时由界面提示。 */
     fun collectOnPlatform(song: Song) = model.collectOnPlatform(song)
     fun openDeepLink() = model.openDeepLink()
@@ -278,6 +287,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun clearNotice() = model.clearNotice()
 
     fun createPlaylist(name: String) = model.createPlaylist(name)
+    fun setLibraryPlaylistSort(value: com.github.mytv.music.data.LibraryPlaylistSort) = model.setLibraryPlaylistSort(value)
+    fun toggleLibraryPlaylistReverse() = model.toggleLibraryPlaylistReverse()
     fun renamePlaylist(id: String, name: String) = model.renamePlaylist(id, name)
     fun deletePlaylist(id: String) = model.deletePlaylist(id)
     fun addSongToPlaylist(id: String, song: Song) = model.addSongToPlaylist(id, song)
@@ -316,6 +327,16 @@ class MusicActions(private val model: MusicViewModel) {
         model.insertPlaylistEntry(entry.playlistId, entry.position, entry.songKey, entry.payload)
     fun clearPlayHistory() = model.clearPlayHistory()
     fun removePlayHistory(key: String) = model.removePlayHistory(key)
+
+    // 听歌统计
+    val listeningStats get() = model.listeningStats
+    val statsBrief get() = model.statsBrief
+    fun loadListeningStats(period: StatsPeriod) = model.loadListeningStats(period)
+    fun playStatsSong(trackKey: String) = model.playStatsSong(trackKey)
+    fun setListeningStatsEnabled(value: Boolean) = model.setListeningStatsEnabled(value)
+    fun clearListeningStats() = model.clearListeningStats()
+    fun exportListeningStats(period: StatsPeriod, format: StatsFormat, onResult: (Result<String>) -> Unit) =
+        model.exportListeningStats(period, format, onResult)
     fun restoreSaved(songs: List<com.github.mytv.music.data.SavedSong>) = model.restoreSavedSongs(songs)
     fun importLink(link: String) = model.openLink(link)
 
@@ -389,6 +410,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun setVolumeNormalization(value: Boolean) = model.setVolumeNormalization(value)
     fun setPlayerVolume(value: Int) = model.setPlayerVolume(value)
     fun setExclusivePlayback(value: Boolean) = model.setExclusivePlayback(value)
+    fun setAutoPlayLast(value: Boolean) = model.setAutoPlayLast(value)
+    fun setAudioOutputMode(value: AudioOutputMode) = model.setAudioOutputMode(value)
     fun setAudioQuality(network: AudioQualityNetwork, value: String) = model.setAudioQuality(network, value)
     fun toggleAggregateProvider(id: String) = model.toggleAggregateProvider(id)
     fun moveSource(id: String, delta: Int) = model.moveSource(id, delta)
@@ -745,6 +768,7 @@ fun ConfirmDialog(
     danger: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    dismissLabel: String = "取消",
 ) {
     AppAlertDialog(
         onDismissRequest = onDismiss,
@@ -758,7 +782,7 @@ fun ConfirmDialog(
                 Text(confirmLabel, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text(dismissLabel) } },
     )
 }
 
@@ -778,7 +802,16 @@ class WallMenuItem(val icon: ImageVector, val label: String, val onClick: () -> 
  * 直接存菜单会让页面每次重组都写一遍状态），[fromMenuKey] 是菜单键打开的——面板滚到这一组、焦点落在第一行。
  */
 @androidx.compose.runtime.Immutable
+
 class WallPageActions(val menu: () -> WallMenu?, val fromMenuKey: Boolean)
+
+/**
+ * 单曲菜单「保存封面到相册」：导航层挂上，没挂时菜单里不出这一行。
+ * 和 K 歌入口一样走全局动作，省得给每个 TrackActionsSheet 调用点各加一个参数。
+ */
+object CoverExportUi {
+    var save: ((Song) -> Unit)? = null
+}
 
 /**
  * 歌曲操作：手机是底部面板，平板是侧边面板，电视是右侧面板。
@@ -865,6 +898,9 @@ fun TrackActionsSheet(
                     onCollect?.let { SheetRow(Icons.Filled.FavoriteBorder, "收藏到账号", false, it) },
                     onRematch?.let { SheetRow(Icons.Filled.FindReplace, "换一个匹配", false, it) },
                     onOpenSource?.let { SheetRow(Icons.Filled.SwapHoriz, "选择音源 / 查看其他版本", false, it) },
+                    CoverExportUi.save?.takeIf { song.cover.isNotBlank() }?.let { save ->
+                        SheetRow(Icons.Filled.Image, "保存封面到相册", false, action = { save(song) })
+                    },
                     onOpenComments?.let { SheetRow(Icons.AutoMirrored.Filled.Comment, "查看评论", false, keepOpen = true, action = it) },
                     onMerge?.let { SheetRow(Icons.AutoMirrored.Filled.CallMerge, "合并到…", false, it) },
                     onRemoveFromPlaylist?.let { SheetRow(Icons.Filled.Delete, "从歌单移除", true, it) },

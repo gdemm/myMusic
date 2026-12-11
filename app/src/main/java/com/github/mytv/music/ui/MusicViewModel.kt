@@ -19,12 +19,18 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import androidx.room.withTransaction
 import com.google.common.util.concurrent.ListenableFuture
 import com.github.mytv.music.data.local.DownloadExport
+import com.github.mytv.music.data.local.DownloadCover
 import com.github.mytv.music.data.local.LocalUploadRules
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.ForegroundActivity
@@ -83,10 +89,12 @@ import com.github.mytv.music.data.canChooseFavoritePlaylist
 import com.github.mytv.music.data.favoriteCredentialFingerprint
 import com.github.mytv.music.data.favoriteSyncPlaylists
 import com.github.mytv.music.data.ListenTaskState
+import com.github.mytv.music.data.LibraryPlaylistSort
 import com.github.mytv.music.data.native.SodaApplyFreeVipResult
 import com.github.mytv.music.data.native.SodaLoginExpiredException
 import com.github.mytv.music.data.native.SodaWelfareInfo
 import com.github.mytv.music.data.native.SodaProvider
+import com.github.mytv.music.data.native.SodaStreaming
 import com.github.mytv.music.data.native.SodaWelfare
 import com.github.mytv.music.data.bindingTarget
 import com.github.mytv.music.data.platformImportMarks
@@ -118,6 +126,7 @@ import com.github.mytv.music.ui.artist.parseCollectionKey
 import com.github.mytv.music.ui.artist.pickAlbum
 import com.github.mytv.music.ui.artist.pickArtist
 import com.github.mytv.music.ui.artist.splitArtistNames
+import com.github.mytv.music.ui.library.LibraryPlaylistOrder
 import com.github.mytv.music.ui.playlists.ALL_PLAYLIST_SOURCES
 import com.github.mytv.music.ui.playlists.AggregateCategory
 import com.github.mytv.music.ui.playlists.ProviderCategories
@@ -142,6 +151,14 @@ import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.SavedSongTombstone
 import com.github.mytv.music.data.SearchKind
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.stats.ListeningStatsRepository
+import com.github.mytv.music.data.stats.ListeningStatsUi
+import com.github.mytv.music.data.stats.PlayStatsRecorder
+import com.github.mytv.music.data.stats.StatsBrief
+import com.github.mytv.music.data.stats.StatsExport
+import com.github.mytv.music.data.stats.StatsFormat
+import com.github.mytv.music.data.stats.StatsPeriod
+import com.github.mytv.music.data.stats.range
 import com.github.mytv.music.data.local.LOCAL_SOURCE
 import com.github.mytv.music.data.local.LocalLrc
 import com.github.mytv.music.data.local.LocalLibrary
@@ -163,7 +180,7 @@ import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.TrackOverrideEntity
 import com.github.mytv.music.data.native.AppleLyricsConfig
 import com.github.mytv.music.data.native.AudioQuality
-import com.github.mytv.music.data.native.BilibiliCdn
+import com.github.mytv.music.data.native.HttpStreamMeter
 import com.github.mytv.music.data.native.KugouProvider
 import com.github.mytv.music.data.native.KugouClaimOutcome
 import com.github.mytv.music.data.native.KugouRewardResult
@@ -254,6 +271,7 @@ import com.github.mytv.music.ui.theme.FontScale
 import com.github.mytv.music.ui.theme.LayoutMode
 import com.github.mytv.music.ui.theme.SchemeStyle
 import com.github.mytv.music.ui.theme.isTelevision
+import com.github.mytv.music.ui.poster.coverUrlAt
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -275,12 +293,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 设置里存的是枚举名字；旧数据或空值都回到默认的「推荐」。 */
 private fun String?.toPlaylistMode(): PlaylistMode =
@@ -374,6 +393,8 @@ data class MusicUiState(
     val miniPlayerTarget: MiniPlayerTarget = MiniPlayerTarget.Player,
     /** 播放上报总开关；关掉后不再把播放记录回传给任何平台。 */
     val playReportEnabled: Boolean = true,
+    /** 本机听歌统计开关；关掉后不再写新的播放记录，已有记录保留。 */
+    val listeningStatsEnabled: Boolean = true,
     /** 酷狗概念版「听歌领会员」是否启动时自动领一天。 */
     val kugouWelfareAuto: Boolean = true,
     val coverSeed: Int = 0,
@@ -398,6 +419,11 @@ data class MusicUiState(
     val playerVolume: Int = 100,
     /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
     val exclusivePlayback: Boolean = true,
+    /** 打开 App 时自动接着放上次的位置，见 [AppSettings.autoPlayLast]。 */
+    val autoPlayLast: Boolean = false,
+    /** 音频输出方式，见 [AppSettings.audioOutputMode]。 */
+    val audioOutputMode: com.github.mytv.music.data.AudioOutputMode =
+        com.github.mytv.music.data.AudioOutputMode.Auto,
     /** 播放音质偏好（AudioQuality.id）；平台不支持所选档位时按 auto 取。 */
     val audioQuality: String = AudioQuality.Auto.id,
     /** 移动网络单独的音质偏好；空串表示跟随 [audioQuality]。 */
@@ -522,7 +548,6 @@ data class BoundPlaylistAccess(
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MyMusicApp
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    private val http = OkHttpClient()
     private val base = MutableStateFlow(MusicUiState())
     private val settingsState = app.settings.state.stateIn(
         viewModelScope,
@@ -535,6 +560,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 全是默认设置；界面这时候组合会按默认的启动页、主题画一帧再跳走，外壳要等这个变成 true。
      */
     private val _settingsReady = MutableStateFlow(false)
+    // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
+    // 必须声明在 init 之前：设置已就绪时 startFloatingLyrics 在构造途中就同步走到这里（Main.immediate 不挂起）
+    internal val floatingLyricsCommandMutex = Mutex()
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
     private var controller: MediaController? = null
     /**
@@ -587,6 +615,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     private var dormant: SavedPlayback? = null
     private var restoreJob: Deferred<Unit>? = null
+
+    /** 本次是全新启动，队列从磁盘接上后是否自动开播；还要看磁盘上的 [autoPlayLastOnDisk]。 */
+    private var autoPlayOnLaunch = false
+    private var autoPlayLastOnDisk = false
 
     /**
      * 播放是被系统打断的（离开应用时自动暂停、屏保期间别的声音抢了焦点），回到前台要接着放；
@@ -818,6 +850,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // 一直订阅：界面没打开时组件在后台起播，也要能找到已下载的本地文件
     val downloads: StateFlow<List<DownloadRecord>> = app.database.dao().downloads()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val libraryPlaylistOrder: StateFlow<LibraryPlaylistOrder> = settingsState.map { settings ->
+        LibraryPlaylistOrder(
+            sort = settings.libraryPlaylistSort,
+            reversed = settings.libraryPlaylistReversed,
+            lastPlayedAt = settings.libraryPlaylistLastPlayed,
+        )
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryPlaylistOrder())
+
     val localPlaylists: StateFlow<List<LocalPlaylistSummary>> =
         combine(libraryDao.playlists(), libraryDao.entryCounts()) { playlists, counts ->
             val countMap = counts.associate { it.playlistId to it.total }
@@ -832,6 +872,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     linkId = playlist.linkId,
                     linkCover = playlist.linkCover,
                     linkSyncedAt = playlist.linkSyncedAt,
+                    createdAt = playlist.createdAt,
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -897,6 +938,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             collectionView = settings.collectionView,
             miniPlayerTarget = settings.miniPlayerTarget,
             playReportEnabled = settings.playReportEnabled,
+            listeningStatsEnabled = settings.listeningStatsEnabled,
             kugouWelfareAuto = settings.kugouWelfareAuto,
             sleepFade = settings.sleepFade,
             crossfadeEnabled = settings.crossfadeEnabled,
@@ -907,12 +949,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             crossfadeMode = com.github.mytv.music.data.CrossfadeMode.entries
                 .firstOrNull { it.name == settings.crossfadeMode }
                 ?: com.github.mytv.music.data.CrossfadeMode.Automix,
-            cacheLimitMb = settings.cacheLimitMb.takeIf { it > 0 } ?: app.defaultCacheLimitMb(),
+            // -1 是没设置过、用设备默认；0 是用户关掉了缓存，原样带到界面上
+            cacheLimitMb = settings.cacheLimitMb.let { if (it < 0) app.defaultCacheLimitMb() else it },
             githubMirror = settings.githubMirror,
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
             exclusivePlayback = settings.exclusivePlayback,
+            autoPlayLast = settings.autoPlayLast,
+            audioOutputMode = settings.audioOutputMode,
             audioQuality = settings.audioQuality,
             audioQualityMobile = settings.audioQualityMobile,
             showBottomNav = settings.showBottomNav,
@@ -947,6 +992,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         repository = app.repository,
         cookies = { settingsState.value.cookies },
         workDir = { app.cacheDir },
+        meter = HttpStreamMeter,
     )
     private val matchJob = MatchJob(
         repository = app.repository,
@@ -960,7 +1006,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 媒体当前实际走的输出：蓝牙歌词只在确认走蓝牙音频时发布，断开或切回手机立即还原。 */
     private val mediaOutputRoute = MediaOutputRouteMonitor(application)
 
+    // ---------------- 听歌统计 ----------------
+    private val playStatsDao = app.database.playStats()
+    private val statsZone: ZoneId = ZoneId.systemDefault()
+    private val playStats = PlayStatsRecorder(playStatsDao, viewModelScope, json) {
+        settingsState.value.listeningStatsEnabled
+    }
+    private val _listeningStats = MutableStateFlow(ListeningStatsUi())
+    val listeningStats: StateFlow<ListeningStatsUi> = _listeningStats.asStateFlow()
+    private var listeningStatsJob: Job? = null
+
+    private val statsTodayRange = StatsPeriod.Today.range(statsZone)
+    private val statsWeekRange = StatsPeriod.Week.range(statsZone)
+    val statsBrief: StateFlow<StatsBrief> = combine(
+        playStatsDao.totalMsFlow(statsTodayRange.from, statsTodayRange.to),
+        playStatsDao.totalMsFlow(statsWeekRange.from, statsWeekRange.to),
+    ) { today, week -> StatsBrief(today, week) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, StatsBrief())
+
     init {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { playStatsDao.pruneInaudible() } }
         // 绑定歌单的镜像曲目不再进同步文件：同步落地后发现新绑定/过期，就从平台补拉一次
         app.sync.onBoundPlaylistsStale = { refreshStaleBoundPlaylists() }
         registerQualityNetworkCallback()
@@ -4374,6 +4439,65 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         history.value.forEach { app.database.dao().remove("history", it.key) }
     }
 
+    // ---------------- 听歌统计 ----------------
+
+    fun loadListeningStats(period: StatsPeriod) {
+        _listeningStats.update { it.copy(period = period, loading = true, error = "") }
+        listeningStatsJob?.cancel()
+        listeningStatsJob = viewModelScope.launch {
+            val result = runCatching { ListeningStatsRepository.load(playStatsDao, period, statsZone) }
+            _listeningStats.update { current ->
+                if (current.period != period) {
+                    current
+                } else {
+                    current.copy(
+                        loading = false,
+                        data = result.getOrNull(),
+                        error = result.exceptionOrNull()?.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun playStatsSong(trackKey: String) = viewModelScope.launch {
+        val payload = playStatsDao.trackSnapshot(trackKey)?.payload
+        if (payload.isNullOrBlank()) {
+            message("这首歌的播放快照不在了，可以在搜索里重新找")
+            return@launch
+        }
+        val song = runCatching { json.decodeFromString<Song>(payload) }.getOrNull()
+        if (song == null) {
+            message("播放快照解析失败，可以在搜索里重新找")
+            return@launch
+        }
+        play(song, listOf(song))
+    }
+
+    fun setListeningStatsEnabled(value: Boolean) = viewModelScope.launch {
+        if (!value) playStats.stop()
+        app.settings.listeningStatsEnabled(value)
+    }
+
+    fun clearListeningStats() = viewModelScope.launch {
+        playStatsDao.clearEvents()
+        playStatsDao.clearSnapshots()
+        _listeningStats.update { it.copy(data = null, loading = false, error = "") }
+    }
+
+    fun exportListeningStats(
+        period: StatsPeriod,
+        format: StatsFormat,
+        onResult: (Result<String>) -> Unit,
+    ) = viewModelScope.launch {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                StatsExport.export(getApplication(), playStatsDao, period, format, statsZone)
+            }
+        }
+        onResult(result)
+    }
+
     /** 最近播放删掉一条。只在本机、不进同步，也就不留墓碑；撤销按原时间写回（[restoreSavedSongs]）。 */
     fun removePlayHistory(key: String) = viewModelScope.launch {
         app.database.dao().remove("history", key)
@@ -4990,6 +5114,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         var streamUrl = url
         var file = targetFile(extensionOf(streamUrl))
         var temp = File(directory, "${file.name}.part")
+        // 播放时实际用的那条地址。缓存按地址存，平台重新取流给的签名地址可能和它不一样，
+        // 下载时先用这条去缓存里找才命得中。
+        val playbackUrl = playbackStreamUrls[ready.source.song.key]
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
         // 把这条地址落到临时文件；地址被 CDN 拒绝时抛 StreamRejected，交给调用方重新取流
         suspend fun fetchInto(target: File) = withContext(Dispatchers.IO) {
             target.delete()
@@ -5010,18 +5138,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 else -> {
-                    // B 站的音频字节在 *.bilivideo.com 上，不带 Referer 和浏览器档 UA 就是 403
-                    // （播放侧那套工厂管不到这里，这次下载是自己发的请求）
-                    val builder = Request.Builder().url(streamUrl)
-                    BilibiliCdn.headers(streamUrl).forEach { (name, value) -> builder.header(name, value) }
-                    http.newCall(builder.build()).execute().use { response ->
+                    // 和播放走同一套数据源：跨协议重定向、B 站防盗链、MHub 免证书、
+                    // WebDAV/Subsonic 认证都在里面。以前这里自己发 OkHttp 请求，缺这些头
+                    // 和路由，同一个地址播放器能放、下载却 403。
+                    val source = app.streamDataSourceFactory.createDataSource()
+                    try {
+                        source.open(DataSpec(Uri.parse(streamUrl)))
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(COPY_BUFFER_BYTES)
+                            while (true) {
+                                val read = source.read(buffer, 0, buffer.size)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    } catch (error: HttpDataSource.InvalidResponseCodeException) {
                         // 401/403/404/410 基本都是这条地址本身失效（签名地址过期、换过账号、
                         // CDN 换了节点），不是这首歌不能下：重新取一遍地址再试
-                        if (response.code in STREAM_RETRY_CODES) {
-                            throw StreamRejected(response.code, response.message)
+                        if (error.responseCode in STREAM_RETRY_CODES) {
+                            throw StreamRejected(error.responseCode, error.message.orEmpty())
                         }
-                        if (!response.isSuccessful) error("下载失败：${response.code} ${response.message}")
-                        target.outputStream().use { output -> response.body.byteStream().copyTo(output) }
+                        throw error
+                    } finally {
+                        runCatching { source.close() }
                     }
                 }
             }
@@ -5029,25 +5168,43 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val size = try {
             withContext(Dispatchers.IO) {
-                try {
-                    fetchInto(temp)
-                } catch (rejected: StreamRejected) {
-                    // 清掉解析器和平台两侧的地址缓存再取一次：不清的话命中的还是被拒的那条
-                    val fresh = runCatching {
-                        resolver.invalidate(ready.source)
-                        app.repository.invalidateStreamUrls(ready.source.providerId)
-                        resolvePlayable(canonicalForSong(song), forDownload = true)
-                    }.getOrNull()?.resolution as? Resolution.Ready
-                    val freshUrl = fresh?.url?.takeIf { it.isNotBlank() && it != streamUrl }
-                    if (freshUrl == null) {
-                        error("下载失败：${rejected.code} ${rejected.message}，这首歌可能已下架或需要会员")
+                // 缓存直出用的暂存文件：命中后按缓存地址的真实后缀起名再改成正式文件
+                val staged = File(directory, ".download-${song.key.hashCode()}.part")
+                val networkError = runCatching {
+                    try {
+                        fetchInto(temp)
+                    } catch (rejected: StreamRejected) {
+                        // 清掉解析器和平台两侧的地址缓存再取一次：不清的话命中的还是被拒的那条
+                        val fresh = runCatching {
+                            resolver.invalidate(ready.source)
+                            app.repository.invalidateStreamUrls(ready.source.providerId)
+                            resolvePlayable(canonicalForSong(song), forDownload = true)
+                        }.getOrNull()?.resolution as? Resolution.Ready
+                        val freshUrl = fresh?.url?.takeIf { it.isNotBlank() && it != streamUrl }
+                        if (freshUrl == null) {
+                            error("下载失败：${rejected.code} ${rejected.message}，这首歌可能已下架或需要会员")
+                        }
+                        streamUrl = freshUrl
+                        // 新地址的后缀可能和上一条不一样，文件名跟着换；上一个半成品文件别留着
+                        temp.delete()
+                        file = targetFile(extensionOf(freshUrl))
+                        temp = File(directory, "${file.name}.part")
+                        fetchInto(temp)
                     }
-                    streamUrl = freshUrl
-                    // 新地址的后缀可能和上一条不一样，文件名跟着换；上一个半成品文件别留着
+                }.exceptionOrNull()
+                if (networkError is CancellationException) throw networkError
+                if (networkError != null) {
+                    // 地址被拒 / 网络断了，但播放器刚才已经把这首歌读进播放缓存：
+                    // 缓存里有完整一份就直接拷出来，落成下载文件，不再发请求。
+                    // 只有完整的一份才算数，半截的交给下面报错，不落成「已下载」。
                     temp.delete()
-                    file = targetFile(extensionOf(freshUrl))
-                    temp = File(directory, "${file.name}.part")
-                    fetchInto(temp)
+                    val cachedUrl = listOfNotNull(playbackUrl, streamUrl, url).distinct()
+                        .firstOrNull { it.startsWith("http", ignoreCase = true) && copyCachedStream(it, staged) }
+                        ?: throw networkError
+                    streamUrl = cachedUrl
+                    file = targetFile(extensionOf(cachedUrl))
+                    if (!staged.renameTo(file)) error("无法保存文件")
+                    return@withContext file.length()
                 }
                 // 先写临时文件再改名：重下失败也不会把上一次下好的同名文件截断
                 if (!temp.renameTo(file)) error("无法保存文件")
@@ -5072,6 +5229,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (previous != null && previous.path != file.absolutePath) {
             File(previous.path).delete()
             LocalLrc.writeSidecar(File(previous.path), "")
+            DownloadCover.deleteSidecar(File(previous.path))
         }
         message("已下载「${song.title}」（${extensionOf(streamUrl).uppercase(Locale.ROOT)}）")
         // 歌词跟着一起存到音频旁边：断网时从本机文件放也能出词
@@ -5083,6 +5241,49 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ""
         }
         LocalLrc.writeSidecar(file, lyric)
+        // 封面和歌词一样存在音频旁边：别的播放器按同名文件找得到；取不到就静默，下载本身已经成功
+        DownloadCover.save(file, coverUrlAt(song.cover, COVER_DOWNLOAD_PX))
+    }
+
+    /**
+     * 只从播放缓存里读出一整份写到 [target]：缓存里没有完整的一份就返回 false，不发网络请求。
+     *
+     * 用 CacheDataSource 而不是自己拼缓存分段：播放器按 Range 分段读，缓存里是好几块，
+     * 只有它能跨块按序读出来；内容长度未知的流它也不认作「完整」，宁可退回网络。
+     */
+    private suspend fun copyCachedStream(url: String, target: File): Boolean = withContext(Dispatchers.IO) {
+        val noNetwork = DataSource.Factory {
+            object : DataSource {
+                override fun addTransferListener(transferListener: TransferListener) = Unit
+                override fun open(dataSpec: DataSpec): Long = throw IOException("播放缓存不完整")
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    throw IOException("播放缓存不完整")
+                override fun getUri(): Uri? = null
+                override fun close() = Unit
+            }
+        }
+        val source = CacheDataSource.Factory()
+            .setCache(app.mediaCache)
+            .setUpstreamDataSourceFactory(noNetwork)
+            .createDataSource()
+        try {
+            target.delete()
+            source.open(DataSpec(Uri.parse(url)))
+            target.outputStream().buffered().use { output ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                while (true) {
+                    val read = source.read(buffer, 0, buffer.size)
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                }
+            }
+            target.length() > 0L
+        } catch (_: Exception) {
+            target.delete()
+            false
+        } finally {
+            runCatching { source.close() }
+        }
     }
 
     /** 下载时顺手取歌词；平台没有再用公共歌词兜底。取不到就留空，不影响下载结果。 */
@@ -5131,10 +5332,56 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 单曲菜单「下载封面」：只给已经下好文件的歌补侧车封面。
+     * 自动下载时也走 [DownloadCover.save]，取不到封面不影响歌曲本身。
+     */
+    fun saveCover(song: Song) = viewModelScope.launch {
+        val saved = saveCoverToGallery(song.name, song.artist, song.cover)
+        message(if (saved) "已保存「${song.title}」的封面到相册" else "没有取到「${song.title}」的封面", error = !saved)
+    }
+
+    fun saveCovers(songs: List<Song>) = saveCoverBatch(songs.map { Triple(it.name, it.artist, it.cover) })
+
+    /** 搜索结果批量存封面：聚合结果不是 Song，直接按标题、歌手和封面地址取。 */
+    fun saveTrackCovers(tracks: List<CanonicalTrack>) =
+        saveCoverBatch(tracks.map { Triple(it.title, it.artists.joinToString("/"), it.cover) })
+
+    /** 批量实现：没封面的跳过，每批 3 首并发，逐批报进度。 */
+    private fun saveCoverBatch(targets: List<Triple<String, String, String>>) = viewModelScope.launch {
+        val picked = targets.filter { it.third.isNotBlank() }.distinctBy { it.first to it.second }
+        if (picked.isEmpty()) {
+            message("选中的歌没有可存的封面", error = true)
+            return@launch
+        }
+        val total = picked.size
+        var saved = 0
+        var done = 0
+        message("正在保存封面 0/$total")
+        picked.chunked(COVER_BATCH).forEach { chunk ->
+            saved += chunk.map { (name, artist, cover) -> async(Dispatchers.IO) { saveCoverToGallery(name, artist, cover) } }
+                .map { it.await() }
+                .count { it }
+            done = (done + chunk.size).coerceAtMost(total)
+            message("正在保存封面 $done/$total")
+        }
+        message(if (saved > 0) "已保存 $saved 张封面到相册" else "没有取到封面", error = saved == 0)
+    }
+
+    /** 取封面原图写进相册；没地址、取不到或格式认不出都返回 false。 */
+    private suspend fun saveCoverToGallery(name: String, artist: String, cover: String): Boolean {
+        val bytes = DownloadCover.fetchBytes(coverUrlAt(cover, COVER_DOWNLOAD_PX)) ?: return false
+        val extension = DownloadCover.extensionOf(bytes) ?: return false
+        // 相册里按「歌名-歌手」命名，不带下载来源后缀
+        val fileName = "$name-$artist.$extension".replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return runCatching { DownloadExport.exportImage(getApplication(), fileName, bytes) }.isSuccess
+    }
+
     fun deleteDownload(record: DownloadRecord) = viewModelScope.launch {
         if (record.path.isNotBlank()) {
             File(record.path).delete()
             LocalLrc.writeSidecar(File(record.path), "")
+            DownloadCover.deleteSidecar(File(record.path))
         }
         app.database.dao().deleteDownload(record.key)
     }
@@ -5365,6 +5612,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 起播的取流限时只约束播放器准备，历史写盘随后独立完成。
         if (aggregate == null) remember("history", historySong(resolvedSong))
         else viewModelScope.launch { remember("history", historySong(resolvedSong)) }
+        if (origin?.kind == "local") viewModelScope.launch { app.settings.libraryPlaylistPlayed(origin.key) }
         loadLyrics(resolvedSong)
         return true
     }
@@ -7005,9 +7253,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reasons.any { it.contains("登录已过期") } ->
                 reasons.first { it.contains("登录已过期") }.substringBefore("（")
             reasons.any { it.contains("签名器") } -> reasons.first { it.contains("签名器") }
+            // 汽水 1000006 = 私有请求被拒，不是「这首歌要会员」；把具体原因摆出来
+            reasons.any { it.contains("1000006") } -> reasons.first { it.contains("1000006") }
             reasons.any { it.contains("登录") || it.contains("会员") } -> "这首歌需要登录或会员后才能播放"
             reasons.any { it.contains("试听") } -> "只有试听片段可用，请在设置中允许试听"
-            track.sources.any { it.song.isVip } -> "这首歌需要会员或登录后才能播放"
+            // 会员曲的兜底不再拿「需要会员」盖住真实原因（签名/网络/接口拒绝都可能走到这里）
+            track.sources.any { it.song.isVip } ->
+                reasons.firstOrNull { it.isNotBlank() }?.let { "这首歌需要会员或登录后才能播放（$it）" }
+                    ?: "这首歌需要会员或登录后才能播放"
             track.sources.any { it.isPreview } -> "只有试听片段可用，请在设置中允许试听"
             tried.isNotEmpty() -> "已尝试${tried.joinToString("、")}，都没有返回可播放地址"
             else -> "暂无可用播放源"
@@ -7021,6 +7274,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 换到别的源时要给用户看的说明；空就用默认的“已自动匹配到…”。 */
         val notice: String = "",
     )
+
+    /** 「按顺序」逐个平台试播的结果：可能试成了，也可能只补配了候选、留给正常解析。 */
+    private data class OrderedResolution(val track: CanonicalTrack, val resolution: AutoResolution? = null)
 
     /**
      * 洛雪要的平台变体轨道里没有时，按歌曲信息并发补配（只补缺失的平台）；
@@ -7060,6 +7316,71 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * 「按顺序」播放：来源平台可以插队（用户从哪个平台点开的就先放哪个），其余平台严格按
+     * 「音乐源」页的顺序。从某个平台的歌单（尤其是洛雪）起播时，轨道里往往只有来源平台那一个
+     * 变体，来源没会员或放不了就直接落到洛雪——酷我虽然排在洛雪前面，却因为没有对应歌曲
+     * 从来没被尝试过。这里按顺序逐个补配并单独取流，第一个能放的直接用；
+     * 排在后面的平台不白检索，全都不行再交给正常解析的兜底。
+     */
+    private suspend fun resolveInUserOrder(
+        track: CanonicalTrack,
+        excludeProviders: Set<String>,
+        forDownload: Boolean,
+    ): OrderedResolution? {
+        val aggregation = settingsState.value.aggregation
+        val original = track.sources.firstOrNull()?.song ?: return null
+        val order = aggregation.orderedAttempts(track.sources.firstOrNull()?.providerId)
+            .filterNot { it in excludeProviders }
+        if (order.isEmpty()) return null
+        val searchable = base.value.providers.asSequence().filter { it.search }.map { it.id }.toSet()
+        var current = track
+        var lxExpanded = false
+        return withTimeoutOrNull(PRIORITY_ORDER_TIMEOUT_MS) {
+            for (providerId in order) {
+                if (providerId == LxPlatform.PROVIDER_ID) {
+                    if (!lxExpanded) {
+                        // 洛雪没有自己的歌：先把脚本能用的平台变体补出来，伪源才有候选
+                        lxExpanded = true
+                        current = expandTrackForLx(current)
+                    }
+                } else if (current.sources.none { it.providerId == providerId }) {
+                    if (providerId !in searchable) continue
+                    val match = withTimeoutOrNull(AUTO_MATCH_TIMEOUT_MS) {
+                        runCatching { matchJob.matchOne(original, providerId) }.getOrElse { error ->
+                            if (error is CancellationException) throw error
+                            null
+                        }
+                    } ?: continue
+                    val song = match.song ?: continue
+                    current = TrackMatcher.withSource(
+                        current,
+                        TrackSource(providerId, providerName(providerId), song, match.score, match.method),
+                    )
+                }
+                val resolution = resolver.resolve(
+                    current,
+                    null,
+                    excludeProviders,
+                    SourcePolicy(
+                        mode = PlaybackMode.Priority,
+                        priority = listOf(providerId),
+                        pinnedProvider = null,
+                        allowPreview = aggregation.allowPreview && !forDownload,
+                        allowedProviders = setOf(providerId, LOCAL_SOURCE),
+                    ),
+                )
+                if (resolution is Resolution.Ready) {
+                    return@withTimeoutOrNull OrderedResolution(
+                        current,
+                        AutoResolution(current, resolution, autoMatched = false),
+                    )
+                }
+            }
+            OrderedResolution(current)
+        }
+    }
+
+    /**
      * 云听电台的解析策略：候选锁死云听自己。
      *
      * 云听没有搜索能力，「音乐源」设置页只列能搜索的平台，所以它没有开关、也永远不在
@@ -7074,7 +7395,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         allowedProviders = setOf(YUNTING_SOURCE, LOCAL_SOURCE),
     )
 
+    /**
+     * 播放时实际交给播放器的取流地址，按来源曲目键记一份。平台每次重新取流给的签名地址
+     * 可能都不一样，而播放缓存是按地址存的：下载时先用这条地址去缓存里找，才命得中。
+     */
+    private val playbackStreamUrls = ConcurrentHashMap<String, String>()
+
     private suspend fun resolvePlayable(
+        track: CanonicalTrack,
+        pinnedProvider: String? = null,
+        excludeProviders: Set<String> = emptySet(),
+        forDownload: Boolean = false,
+    ): AutoResolution {
+        val result = resolvePlayableInternal(track, pinnedProvider, excludeProviders, forDownload)
+        if (!forDownload) {
+            val ready = result.resolution as? Resolution.Ready
+            if (ready != null && !ready.isPreview && ready.url.startsWith("http", ignoreCase = true)) {
+                playbackStreamUrls[ready.source.song.key] = ready.url
+            }
+        }
+        return result
+    }
+
+    private suspend fun resolvePlayableInternal(
         track: CanonicalTrack,
         pinnedProvider: String? = null,
         excludeProviders: Set<String> = emptySet(),
@@ -7097,11 +7440,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             .takeIf { it.playbackMode == PlaybackMode.Pinned }?.pinnedProvider
         val lxPinned = pinnedProvider == LxPlatform.PROVIDER_ID ||
             (pinnedProvider == null && settingsPinned == LxPlatform.PROVIDER_ID)
-        val effective = if (lxPinned) expandTrackForLx(track) else track
+        val pinnedExpanded = if (lxPinned) expandTrackForLx(track) else track
         // 下载只要整曲：试听片段和无损档位一样会被平台降级，回退时也优先能下整曲的源
         fun policyFor(item: CanonicalTrack) = resolver.buildPolicy(item, pinnedProvider).let {
             if (forDownload) it.copy(allowPreview = false, pinnedProvider = null) else it
         }
+        // 「按顺序」：来源平台先插队，其余按「音乐源」顺序逐个补配试流；
+        // 手动指定过平台的（pinnedProvider）不插队，点谁放谁
+        val ordered = if (aggregation.playbackMode == PlaybackMode.Priority && pinnedProvider == null) {
+            resolveInUserOrder(pinnedExpanded, excludeProviders, forDownload)
+        } else {
+            null
+        }
+        ordered?.resolution?.let { return it }
+        val effective = ordered?.track ?: pinnedExpanded
         val initial = resolver.resolve(
             effective,
             pinnedProvider,
@@ -7334,7 +7686,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val builder = MediaItem.Builder().setMediaId(song.key).setUri(song.url).setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(song.title)
-                .setArtist(song.artist)
+                .setArtist(song.displayArtist)
                 .setAlbumTitle(song.album)
                 .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse))
                 .setExtras(extras)
@@ -7469,6 +7821,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (finishedBy != null) {
                 base.value.current?.let { PlayReportHub.userAction(it.source, finishedBy) }
+            }
+            // 统计要分清“自动接歌 / 单曲循环”和“用户点下一首”；同一首的音质替换 tracker 会忽略。
+            item?.let {
+                playStats.onTrackTransition(
+                    it.mediaId,
+                    effectiveReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                        effectiveReason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+                )
             }
             val index = controller?.currentMediaItemIndex ?: return
             val song = base.value.queue.getOrNull(index) ?: return
@@ -7680,6 +8040,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             // isLive 依赖 Song.extra；队列被重建过、extra 掉了时按云听的 m3u8 兜底认出来
             val live = queued?.isLive == true ||
                 (failedSource?.providerId == YUNTING_SOURCE && queued?.ext == "m3u8")
+            // 汽水在线解密（边下边解）失败：不要换源，标记后让汽水自己改走整首下载重试。
+            // 整首下载再失败就会走下面的正常换源（那时地址已变成 soda-* 明文缓存，不再是 soda-stream-*）。
+            val sodaStreamFailed = queued?.url?.contains("/soda/soda-stream-") == true &&
+                (failedSource?.providerId == SODA_SOURCE || track.sources.any { it.providerId == SODA_SOURCE })
+            if (sodaStreamFailed) {
+                val trackId = queued?.extra?.get("track_id").orEmpty().ifBlank { queued?.id.orEmpty() }
+                SodaStreaming.markFailed(trackId)
+                AppLog.w("Player", "汽水在线解密失败，改整首下载重试 track=$trackId")
+            }
             AppLog.i(
                 "Player",
                 "错误分流：live=$live provider=${failedSource?.providerId ?: "无"} ext=${queued?.ext.orEmpty()}",
@@ -7722,7 +8091,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (customFailed) LxSources.reportPlaybackFailure(failedSource.song)
                 // 排除集要跨重试累积：只排除上一次失败的那个源，两个源会互相顶替、来回切个不停
                 // （真机上 DRM 每轮都失败，就一直在「排除 apple」「排除 netease」之间打转）。
-                val excluded = if (live) {
+                val excluded = if (live || sodaStreamFailed) {
                     emptySet()
                 } else {
                     failoverExcluded.getOrPut(track.id) { mutableSetOf() }
@@ -7734,8 +8103,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     if (live) "直播断流，重连《${track.title}》"
                     else "换源重试《${track.title}》：排除 ${excluded.joinToString(",").ifBlank { failedSource?.providerId ?: "无" }}",
                 )
-                val result = if (live) {
-                    resolvePlayable(track, pinnedProvider = failedSource?.providerId)
+                val result = if (live || sodaStreamFailed) {
+                    resolvePlayable(track, pinnedProvider = failedSource?.providerId ?: SODA_SOURCE)
                 } else {
                     resolvePlayable(track, null, excluded)
                 }
@@ -7877,6 +8246,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 extra = reported.extra,
                             ),
                         )
+                        playStats.onFrame(
+                            song = reported,
+                            playing = it.isPlaying,
+                            positionMs = bounded,
+                            durationMs = effectiveDuration.coerceAtLeast(0),
+                            elapsedRealtime = now,
+                            ended = it.playbackState == Player.STATE_ENDED,
+                        )
                     }
                     // 听歌时长喂给福利中心：只算真正播出来的部分；直播没有时长，不参与计时
                     if (base.value.current?.isLive != true) {
@@ -7889,19 +8266,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 交叉淡化要提前把下一首的地址解析出来：队列里除当前这首以外通常还是空地址，等切过去才解析就来不及叠了。
+     * 打开「切歌过渡」就提前把下一首的地址解析出来：队列里除当前这首以外通常还是空地址，
+     * 等切过去才解析就来不及了，播放器也没法把下一首预载进缓冲。
+     * 选了「不过渡」也照样解析、预载，只是不叠——整首放完由播放器直接切。
      * 只补地址、不动播放器状态；解析失败就这一首放弃，下一首再试。
      */
     private fun maybePrefetchNextForCrossfade(player: Player, position: Long, duration: Long) {
         if (!settingsState.value.crossfadeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
-        // 选了不过渡：不用提前解析地址，也不用分析
-        if (settingsState.value.crossfadeMode == com.github.mytv.music.data.CrossfadeMode.None.name) return
         if (duration == C.TIME_UNSET || duration <= 0) return
         if (duration - position <= 0) return
         val queue = base.value.queue
+        // 「不过渡」不用挑接法，节拍分析省掉；地址和歌词照样提前准备
+        val analyzing = settingsState.value.crossfadeMode != com.github.mytv.music.data.CrossfadeMode.None.name
         // 当前这首也要分析：接法是两首歌一起挑的，只有下一首的结果挑不出切拍。队列里的那份才有地址。
         val current = queue.getOrNull(player.currentMediaItemIndex)
-        if (current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {
+        if (analyzing && current != null && current.url.isNotBlank() && current.key != analysisCurrentRequested) {
             analysisCurrentRequested = current.key
             app.automixAnalyzer.request(current)
         }
@@ -7910,7 +8289,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val song = queue.getOrNull(nextIndex) ?: return
         if (song.url.isNotBlank()) {
             // 切歌前先分析：下一首整个开头放的时候就能拿到，不用等歌尾
-            if (analysisRequested != song.key) {
+            if (analyzing && analysisRequested != song.key) {
                 analysisRequested = song.key
                 app.automixAnalyzer.request(song)
             }
@@ -7975,8 +8354,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 queue = base.value.queue.mapIndexed { i, queued -> if (i == nextIndex) resolved else queued },
                 canonicalQueue = base.value.canonicalQueue.mapIndexed { i, queued -> if (i == nextIndex) resolvedTrack else queued },
             )
-            analysisRequested = resolved.key
-            app.automixAnalyzer.request(resolved)
+            if (analyzing) {
+                analysisRequested = resolved.key
+                app.automixAnalyzer.request(resolved)
+            }
             prefetchLyrics(resolved)
         }
     }
@@ -8284,7 +8665,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         try {
             if (base.value.queue.isNotEmpty()) return
             // 先等设置读出来：音源的 Cookie 要用
-            app.settings.state.first()
+            autoPlayLastOnDisk = app.settings.state.first().autoPlayLast
             val saved = app.queueStore.load() ?: return
             if (base.value.queue.isNotEmpty() || base.value.queueId != queueId || (controller?.mediaItemCount ?: 0) > 0) return
             applyDormant(saved)
@@ -8292,6 +8673,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             WidgetHub.authoritative.value = true
             startPersistence()
         }
+        maybeAutoPlayOnLaunch()
+    }
+
+    /** 全新启动、设置允许、队列已恢复：接着上次听的地方开播。恢复晚于界面启动时由这里补上。 */
+    private fun maybeAutoPlayOnLaunch() {
+        if (!autoPlayOnLaunch || dormant == null || !autoPlayLastOnDisk) return
+        autoPlayOnLaunch = false
+        launchResume()
     }
 
     private fun applyDormant(saved: SavedPlayback) {
@@ -8552,9 +8941,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** MainActivity 每次创建时调；[fresh] 是全新启动（不是旋转重建），收起上次留下的播放页和海报墙。 */
     fun onUiLaunched(fresh: Boolean) {
-        if (fresh) base.update { it.copy(playerOpen = false, posterOpen = false) }
+        if (fresh) {
+            base.update { it.copy(playerOpen = false, posterOpen = false) }
+            autoPlayOnLaunch = true
+        }
         connectController()
         uiLaunched.value = true
+        maybeAutoPlayOnLaunch()
     }
 
     fun openFromWidget(target: WidgetTarget) {
@@ -8628,8 +9021,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
-    internal val floatingLyricsCommandMutex = Mutex()
     // 主来源解析完成时 canonicalQueue 会变而 queue 不变，收藏状态也要跟着刷新。
     internal val mediaCardFavoriteQueueChanges = base.map { it.queue to it.canonicalQueue }.distinctUntilChanged()
 
@@ -8752,6 +9143,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.playerVolume(value) }
     fun setExclusivePlayback(value: Boolean) =
         viewModelScope.launch { app.settings.exclusivePlayback(value) }
+    fun setAutoPlayLast(value: Boolean) =
+        viewModelScope.launch { app.settings.autoPlayLast(value) }
+    fun setAudioOutputMode(value: com.github.mytv.music.data.AudioOutputMode) =
+        viewModelScope.launch { app.settings.audioOutputMode(value) }
     /**
      * 当前网络下生效的音质偏好。设置页、换源解析和播放取流都从这里取，
      * 避免「界面显示一档、实际按另一档取流」。
@@ -8966,6 +9361,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         app.appScope.async { app.settings.restoreLyricModes(modes) }.await()
     }
     fun setCollectionView(value: CollectionView) = viewModelScope.launch { app.settings.collectionView(value) }
+    fun setLibraryPlaylistSort(value: LibraryPlaylistSort) = viewModelScope.launch { app.settings.libraryPlaylistSort(value) }
+    fun toggleLibraryPlaylistReverse() = viewModelScope.launch { app.settings.toggleLibraryPlaylistReversed() }
     fun setMiniPlayerTarget(value: MiniPlayerTarget) = viewModelScope.launch { app.settings.miniPlayerTarget(value) }
     fun setShowBottomNav(value: Boolean) = viewModelScope.launch { app.settings.showBottomNav(value) }
 
@@ -9289,6 +9686,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout(providerId: String = settingsState.value.provider) = viewModelScope.launch {
+        app.repository.onLogout(providerId)
         resolver.clearCache()
         searchEngine.clearCache()
         app.settings.cookie(providerId, "")
@@ -9879,7 +10277,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun openInstallPermission() {
         viewModelScope.launch {
             if (installPermissionAttempts++ < MAX_INSTALL_PERMISSION_ATTEMPTS) {
-                // 回来时要再试一次安装；设置页打不开时 openInstallPermissionSettings 已转手动安装提示
+                // 回来时要再试一次安装；设置页打不开时 openInstallPermissionSettings 已转交系统安装器或手动安装提示
                 pendingUpdateInstall = app.update.openInstallPermissionSettings()
             } else {
                 app.update.exportForManualInstall()
@@ -10102,6 +10500,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 播放、换源、续播、下载都只许走它，不自动匹配、不洛雪兜底。
          */
         const val YUNTING_SOURCE = "yunting"
+        const val SODA_SOURCE = "soda"
 
         /** 授权页最多打开两次还装不上，就认定这台设备走不通那条路，转手动安装。 */
         const val MAX_INSTALL_PERMISSION_ATTEMPTS = 2
@@ -10111,6 +10510,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 账号换过），不是这首歌不能下：重新取一遍地址再试一次。
          */
         val STREAM_RETRY_CODES = setOf(401, 403, 404, 410)
+
+        /** 下载/缓存直出时的读写块大小。 */
+        private const val COPY_BUFFER_BYTES = 64 * 1024
 
         /**
          * 取流地址被 CDN 拒绝。抛出来让下载逻辑清掉缓存重新取流，别把原始状态码直接
@@ -10191,6 +10593,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 private const val AUTO_MATCH_TIMEOUT_MS = 8_000L
 /** 洛雪补配平台变体的总时限：并发跑各平台，宁可少配两个也别让换源卡太久。 */
 private const val LX_EXPAND_TIMEOUT_MS = 10_000L
+/** 「按顺序」逐个平台补配试流的总时限；超时就用正常解析，别让起播卡住。 */
+private const val PRIORITY_ORDER_TIMEOUT_MS = 15_000L
 /** 洛雪脚本认识的平台（本地除外），补配变体时按这个顺序试。 */
 private val LX_SCRIPT_PROVIDERS = LxPlatform.labels.keys.mapNotNull(LxPlatform::providerId).filter { it != LOCAL_SOURCE }
 private const val MAX_UNPLAYABLE_SKIPS = 10
@@ -10284,6 +10688,12 @@ internal fun AppSettings.toAppearance() = Appearance(
     hapticStrength = hapticStrength,
     lastSeed = lastSeed,
 )
+
+/** 下载封面按最高档取地址（现成档位最大 800）：列表里的缩略图只有 240，存下来别的播放器看会糊。 */
+private const val COVER_DOWNLOAD_PX = 800
+
+/** 批量存封面时每批并发的歌数：太多会把图床打成限流。 */
+private const val COVER_BATCH = 3
 
 /** 从分享链接的域名猜所属平台，返回 provider id，猜不出返回空串。 */
 internal fun linkProviderId(link: String): String {

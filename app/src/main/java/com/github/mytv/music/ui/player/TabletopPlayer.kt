@@ -201,7 +201,6 @@ internal fun TabletopPlayer(
                         ToolbarSleepButton(sleep, onOpenTimer)
                         com.github.mytv.music.ui.karaoke.ToolbarVocalButton(compact = true)
                         ToolbarSourceButton(onOpenSource)
-                        MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
                     }
                 },
             ),
@@ -502,7 +501,7 @@ private fun TabletopMeta(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    current.artist,
+                    current.displayArtist,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,

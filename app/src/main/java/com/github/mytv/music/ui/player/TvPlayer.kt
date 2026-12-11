@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Person
 import com.github.mytv.music.ui.artist.splitArtistNames
 import androidx.compose.material3.Icon
@@ -400,7 +401,7 @@ private fun TvNowPlayingPill(song: Song, ambient: Boolean, fade: State<Float>, a
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                song.artist,
+                song.displayArtist,
                 style = NowPlayingArtistStyle,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
@@ -441,7 +442,7 @@ private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    shown.artist,
+                    shown.displayArtist,
                     style = artistStyle,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -507,6 +508,7 @@ private fun TvDock(
     onOpenSheet: () -> Unit,
 ) {
     val quality = LocalPlayerQuality.current
+    val lyricOffset = LocalPlayerLyricOffset.current
     Column(
         Modifier
             .fillMaxWidth()
@@ -569,6 +571,7 @@ private fun TvDock(
                     state = if (vocal.enabled) "已开启" else "未开启",
                 )
                 if (quality != null) DockAction(Icons.Filled.HighQuality, "当前歌曲音质", quality.open)
+                if (lyricOffset != null) DockAction(Icons.Filled.Timer, "歌词延迟", lyricOffset.open)
                 // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
                 val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
                 if (artist.isNotBlank()) {

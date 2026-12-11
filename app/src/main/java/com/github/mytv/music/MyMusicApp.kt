@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.work.Configuration
 import com.github.mytv.music.data.AppDatabase
@@ -18,6 +19,7 @@ import com.github.mytv.music.data.lx.LxSources
 import com.github.mytv.music.data.native.AppleTokenCache
 import com.github.mytv.music.data.native.KugouProvider
 import com.github.mytv.music.data.native.MHubProvider
+import com.github.mytv.music.data.native.MHubTls
 import com.github.mytv.music.data.native.NativeProviders
 import com.github.mytv.music.data.native.SodaPlayReporter
 import com.github.mytv.music.data.native.SodaProvider
@@ -33,6 +35,8 @@ import com.github.mytv.music.data.sync.SyncCoordinator
 import com.github.mytv.music.data.update.UpdateRepository
 import com.github.mytv.music.playback.AdjustableLruEvictor
 import com.github.mytv.music.playback.AppleSession
+import com.github.mytv.music.playback.BilibiliCdnFactory
+import com.github.mytv.music.playback.playbackDefaultDataSourceFactory
 import com.github.mytv.music.playback.EqualizerController
 import com.github.mytv.music.playback.QueueStore
 import com.github.mytv.music.playback.RhythmAnalyzer
@@ -63,16 +67,28 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
     lateinit var rhythmAnalyzer: RhythmAnalyzer
     /** 切歌过渡的离线分析缓存；播放侧在主线程上同步读 [AutomixAnalysisStore.cached]。 */
     lateinit var automixStore: com.github.mytv.music.playback.AutomixAnalysisStore
-    val automixAnalyzer by lazy {
-        com.github.mytv.music.playback.AutomixAnalyzer(this, mediaCache, automixStore) {
-            // 和播放侧同一套工厂：本地歌的 WebDAV 副本带认证，B 站 CDN 带防盗链头
-            com.github.mytv.music.playback.BilibiliCdnFactory(
-                SubsonicRoutingDataSourceFactory(
+    /**
+     * 取音频字节用的数据源，播放和下载共用：跨协议重定向、B 站防盗链、MHub 免证书、
+     * WebDAV/Subsonic 认证。下载少了任何一层，同一个 CDN 地址就会 403。
+     */
+    val streamDataSourceFactory: DataSource.Factory by lazy {
+        BilibiliCdnFactory(
+            fallback = MHubTls.RoutingFactory(
+                fallback = SubsonicRoutingDataSourceFactory(
                     clients = { subsonic.routingClients() },
-                    fallback = cloud.routing(com.github.mytv.music.playback.playbackDefaultDataSourceFactory(this)),
-                )
+                    fallback = cloud.routing(playbackDefaultDataSourceFactory(this)),
+                ),
             )
-        }
+        )
+    }
+    val automixAnalyzer by lazy {
+        // 和播放侧同一套工厂：本地歌的 WebDAV 副本带认证，B 站/MHub 也能直接读。
+        // 播放缓存关掉时不给缓存，在线歌曲直接从上游读完就删临时文件。
+        com.github.mytv.music.playback.AutomixAnalyzer(
+            this,
+            { if (com.github.mytv.music.playback.PlaybackCachePolicy.enabled) mediaCache else null },
+            automixStore,
+        ) { streamDataSourceFactory }
     }
     lateinit var sync: SyncCoordinator
     lateinit var update: UpdateRepository
@@ -132,7 +148,8 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         get() = Configuration.Builder().build()
 
     /**
-     * K 歌：本机偏好和伴奏来源调度。找伴奏版按这首歌的平台优先，再试网易云 / QQ / 酷狗 / 酷我里开着搜索的两个。
+     * K 歌：本机偏好和伴奏来源调度。找伴奏版按这首歌的平台优先，再按设置里启用的平台顺序
+     * （自动查找只取前三个，选伴奏面板里手动搜全部）。
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun initKaraoke() {
@@ -140,18 +157,16 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         com.github.mytv.music.playback.karaoke.KaraokeSources.init(
             context = this,
             currentSong = { if (musicViewModelLazy.isInitialized()) musicViewModel.state.value.current else null },
-            searcher = { song ->
-                val cookies = settings.state.first().cookies
-                val searchable = repository.providers().filter { it.search }.map { it.id }.toSet()
-                (listOf(song.source) + listOf("netease", "qq", "kugou", "kuwo"))
+            providers = { song ->
+                val searchable = repository.providers().filter { it.search }.map { it.id }
+                val enabled = settings.state.first().aggregation.enabledOrDefault(searchable)
+                (listOf(song.source) + enabled.ifEmpty { listOf("netease", "qq", "kugou", "kuwo") })
                     .filter { it.isNotBlank() && it in searchable }
                     .distinct()
-                    .take(3)
-                    .flatMap { provider ->
-                        runCatching { repository.searchSongs(provider, cookies[provider].orEmpty(), "${song.name} 伴奏") }
-                            .getOrDefault(emptyList())
-                            .take(10)
-                    }
+            },
+            search = { provider, query ->
+                val cookies = settings.state.first().cookies
+                repository.searchSongs(provider, cookies[provider].orEmpty(), query)
             },
             resolver = { candidate ->
                 val cookies = settings.state.first().cookies
@@ -202,7 +217,10 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         }
         appScope.launch(Dispatchers.IO) {
             settings.state.map { it.cacheLimitMb }.distinctUntilChanged().collect { mb ->
-                cacheEvictor.updateMaxBytes((if (mb > 0) mb else defaultCacheLimitMb()) * MB)
+                // 0 是设置里的「关闭」：不再走播放缓存，顺便把已缓存的清掉；-1 是没设置过，用设备默认
+                com.github.mytv.music.playback.PlaybackCachePolicy.update(enabled = mb != 0)
+                val limit = if (mb < 0) defaultCacheLimitMb() else mb
+                cacheEvictor.updateMaxBytes(limit * MB)
             }
         }
         appScope.launch(Dispatchers.IO) {

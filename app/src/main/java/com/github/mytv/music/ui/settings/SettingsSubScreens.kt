@@ -3,7 +3,6 @@ package com.github.mytv.music.ui.settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -49,7 +48,6 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
@@ -63,7 +61,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import com.github.mytv.music.ui.components.AppAlertDialog
@@ -110,11 +107,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -139,6 +131,7 @@ import com.github.mytv.music.data.CrossfadeMode
 import com.github.mytv.music.data.HapticStrength
 import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import com.github.mytv.music.data.PlaybackIslandMode
+import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.AudioQualityNetwork
 import com.github.mytv.music.data.native.AudioQuality
 import com.github.mytv.music.data.ProviderInfo
@@ -171,6 +164,7 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
@@ -188,7 +182,6 @@ import com.github.mytv.music.ui.theme.SchemeStyle
 import com.github.mytv.music.ui.theme.label
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -786,6 +779,26 @@ internal fun PlaybackSettingsScreen(
         item(key = "volume", contentType = "slider") {
             PlayerVolumeCard(state.playerVolume) { actions.setPlayerVolume(it) }
         }
+        item(key = "audioOutHead", contentType = "sectionHeader") { SectionLabel("音频输出") }
+        item(key = "audioOutMode", contentType = "toggleGroup") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConnectedToggleGroup(
+                    options = AudioOutputMode.entries,
+                    selected = state.audioOutputMode,
+                    onSelect = { actions.setAudioOutputMode(it) },
+                    label = { it.label },
+                    modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                )
+                SettingsNote(
+                    "自动：按电视和音响上报的能力决定是否直通。直通：杜比全景声（E-AC-3）、AC-3、DTS 等压缩音轨" +
+                        "原样送给音响解码，需要电视的数字音频输出设为「自动 / 透传」；如果音响没有声音，说明电视或" +
+                        "连接不支持，退回自动即可。直通只对 HDMI（ARC / eARC）、光纤这类能送压缩码流的连接有用；" +
+                        "3.5mm、蓝牙、USB 音箱只能收 PCM，请用自动或 PCM。无损 FLAC 不在 HDMI 的压缩格式里，" +
+                        "任何档位都只能解码成 PCM。PCM：全部在电视上解码，可以继续用电视的音效。" +
+                        "切换后从下一首开始生效。",
+                )
+            }
+        }
         item(key = "exclusiveHead", contentType = "sectionHeader") { SectionLabel("播放控制") }
         item(key = "exclusive", contentType = "switch") {
             SwitchRow(
@@ -796,6 +809,17 @@ internal fun PlaybackSettingsScreen(
                 count = 1,
                 summary = "开启时遵从系统音频焦点，别的应用出声会暂停本应用；关闭后不抢音频焦点，玩游戏、刷短视频时继续播放",
                 icon = Icons.Filled.Headphones,
+            )
+        }
+        item(key = "autoPlayLast", contentType = "switch") {
+            SwitchRow(
+                title = "启动时自动播放",
+                checked = state.autoPlayLast,
+                onCheckedChange = { actions.setAutoPlayLast(it) },
+                index = 1,
+                count = 1,
+                summary = "打开 App 后自动接着放上次听到的位置；关闭时队列和进度仍会恢复，按播放再开始",
+                icon = Icons.Filled.History,
             )
         }
         if (!television) {
@@ -893,7 +917,11 @@ internal fun PlaybackSettingsScreen(
                     }
                     item(key = "crossCache", contentType = "settingRow") {
                         ListRow(
-                            title = "播放缓存 ${if (state.cacheLimitMb >= 1024) "${state.cacheLimitMb / 1024} GB" else "${state.cacheLimitMb} MB"}",
+                            title = "播放缓存 " + when {
+                                state.cacheLimitMb == 0 -> "已关闭"
+                                state.cacheLimitMb >= 1024 -> "${state.cacheLimitMb / 1024} GB"
+                                else -> "${state.cacheLimitMb} MB"
+                            },
                             index = 0,
                             count = 1,
                             onClick = { onOpen(SettingsSection.Storage) },
@@ -904,7 +932,7 @@ internal fun PlaybackSettingsScreen(
                 }
                 CrossfadeMode.None -> {
                     item(key = "crossNone", contentType = "infoNote") {
-                        SettingsNote("整首播完再直接切到下一首，和关掉总开关一样；下一首也不会提前准备。")
+                        SettingsNote("整首播完再直接切到下一首，不叠音；下一首仍会提前解析、预载好。")
                     }
                 }
             }
@@ -1071,6 +1099,22 @@ internal fun SourcesSettingsScreen(
     val enabledIds = state.aggregation.enabledOrDefault(orderable.map { it.id })
     val enabled = orderedEnabledSources(orderable, enabledIds)
     val disabled = orderable.filterNot { it.id in enabledIds }
+    val rowFocus = remember(orderable.map { it.id }) { orderable.associate { it.id to FocusRequester() } }
+    var pendingFocusId by remember { mutableStateOf<String?>(null) }
+
+    fun toggleSource(id: String) {
+        if (tv) pendingFocusId = id
+        actions.toggleAggregateProvider(id)
+    }
+
+    // 开关会把整行移到另一个 Lazy item；电视上要把焦点交给新组里的同一平台，否则会落到导航抽屉
+    LaunchedEffect(tv, enabledIds, rowFocus) {
+        val id = pendingFocusId ?: return@LaunchedEffect
+        if (!tv) return@LaunchedEffect
+        rowFocus[id]?.requestFocusWithRetry()
+        if (pendingFocusId == id) pendingFocusId = null
+    }
+
     SettingsPage(SettingsSection.Sources, embedded, onBack) {
         item(key = "enabledHead", contentType = "sectionHeader") {
             SectionLabel("已启用") {
@@ -1087,7 +1131,13 @@ internal fun SourcesSettingsScreen(
                 SettingsNote("还没有启用任何平台：聚合搜索和换源都不会有结果，榜单、歌单的来源条也只剩没启用的。")
             }
             else -> item(key = "enabled", contentType = "sourceList") {
-                SourceOrderList(enabled, tv, actions::moveSource, actions::toggleAggregateProvider)
+                SourceOrderList(
+                    enabled = enabled,
+                    tv = tv,
+                    onMove = actions::moveSource,
+                    onToggle = ::toggleSource,
+                    rowFocus = rowFocus,
+                )
             }
         }
         item(key = "disabledHead", contentType = "sectionHeader") { SectionLabel("已关闭") }
@@ -1100,11 +1150,13 @@ internal fun SourcesSettingsScreen(
                                 title = provider.name,
                                 index = index,
                                 count = disabled.size,
-                                onClick = { actions.toggleAggregateProvider(provider.id) },
-                                modifier = Modifier.semantics {
-                                    role = Role.Switch
-                                    stateDescription = "已关闭"
-                                },
+                                onClick = { toggleSource(provider.id) },
+                                modifier = Modifier
+                                    .focusRequester(rowFocus.getValue(provider.id))
+                                    .semantics {
+                                        role = Role.Switch
+                                        stateDescription = "已关闭"
+                                    },
                                 leading = { ProviderMark(provider.name, 36.dp, id = provider.id) },
                                 summary = capabilities(provider),
                                 showChevron = false,
@@ -1136,23 +1188,15 @@ internal fun SourcesSettingsScreen(
     }
 }
 
-/** 已启用平台的排序列表：电话 / 平板用上下按钮，电视用 OK 拿起、方向键移动、OK 放下。 */
+/** 已启用平台的排序列表：每行行尾的上移 / 下移按钮，电话、平板和电视都能用。 */
 @Composable
 private fun SourceOrderList(
     enabled: List<ProviderInfo>,
     tv: Boolean,
     onMove: (String, Int) -> Unit,
     onToggle: (String) -> Unit,
+    rowFocus: Map<String, FocusRequester>,
 ) {
-    var moving by remember { mutableStateOf<String?>(null) }
-    // 移动模式没有可预览的画面，手势仍然走预测性返回：松手才取消，划到一半可以反悔
-    PredictiveBackHandler(enabled = moving != null) { events ->
-        try {
-            events.collect { }
-            moving = null
-        } catch (_: CancellationException) {
-        }
-    }
     SegmentedGroup {
         enabled.forEachIndexed { index, provider ->
             // key 保证移动后还是同一个节点，电视上焦点跟着这一行走
@@ -1163,10 +1207,9 @@ private fun SourceOrderList(
                     index = index,
                     count = enabled.size,
                     tv = tv,
-                    moving = moving == provider.id,
-                    onToggleMove = { moving = if (moving == provider.id) null else provider.id },
                     onMove = { delta -> onMove(provider.id, delta) },
                     onToggle = { onToggle(provider.id) },
+                    modifier = Modifier.focusRequester(rowFocus.getValue(provider.id)),
                 )
             }
         }
@@ -1180,60 +1223,41 @@ private fun SourceRow(
     index: Int,
     count: Int,
     tv: Boolean,
-    moving: Boolean,
-    onToggleMove: () -> Unit,
     onMove: (Int) -> Unit,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val name = provider.name
-    val shape = if (moving) RoundedCornerShape(16.dp) else segmentShape(index, count)
+    val shape = segmentShape(index, count)
     // 整段已启用列表是外层 LazyColumn 的一个 item，行换位后列表不会自己滚；
-    // 每挪一次把正在移动的行拉回可视区，否则挪到上方就看不见它去哪了
+    // 每挪一次把这一行拉回可视区，否则挪到上方就看不见它去哪了
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(moving, index) {
-        if (moving) {
+    var scrollOnNextIndex by remember { mutableStateOf(false) }
+    LaunchedEffect(index) {
+        if (scrollOnNextIndex) {
             withFrameNanos { }
             bringIntoView.bringIntoView()
+            scrollOnNextIndex = false
         }
     }
-    // 拿起时上下键在这一行上挪，左右键不离开它；没拿起就不拦按键
-    val moveKeys = if (tv && moving) {
-        Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionUp -> {
-                    if (index > 0) onMove(-1)
-                    true
-                }
-                Key.DirectionDown -> {
-                    if (index < count - 1) onMove(1)
-                    true
-                }
-                Key.DirectionLeft, Key.DirectionRight -> true
-                else -> false
-            }
-        }
-    } else {
-        Modifier
+    fun move(delta: Int) {
+        scrollOnNextIndex = true
+        onMove(delta)
     }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .bringIntoViewRequester(bringIntoView)
             .heightIn(min = 64.dp)
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
-            .background(if (moving) scheme.secondaryContainer else scheme.surfaceContainerLow)
-            .then(moveKeys)
-            // 整行可点就是开关（读屏角色和 Switch 都由整行给出）；拿起时按 OK 是放下
-            .clickable(
-                onClickLabel = if (moving) "放下" else "关闭$name",
-                onClick = { if (moving) onToggleMove() else onToggle() },
-            )
+            .background(scheme.surfaceContainerLow)
+            // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
+            .clickable(onClickLabel = "关闭$name", onClick = onToggle)
             .semantics {
                 role = Role.Switch
-                stateDescription = if (moving) "正在移动" else "第 $rank 位，已启用"
+                stateDescription = "第 $rank 位，已启用"
             }
             .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1245,7 +1269,7 @@ private fun SourceRow(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            color = if (moving) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
         )
         ProviderMark(name, 36.dp, id = provider.id)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -1253,7 +1277,7 @@ private fun SourceRow(
                 name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = if (moving) scheme.onSecondaryContainer else scheme.onSurface,
+                color = scheme.onSurface,
             )
             Text(
                 capabilities(provider),
@@ -1265,21 +1289,11 @@ private fun SourceRow(
         }
         // Switch 只作显示：开关由整行点，和别的设置行一致
         Switch(checked = true, onCheckedChange = null)
-        if (tv) {
-            IconButton(onClick = onToggleMove, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(
-                    if (moving) Icons.Filled.SwapVert else Icons.Filled.DragHandle,
-                    if (moving) "放下$name" else "拿起$name",
-                    tint = if (moving) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            IconButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
-            }
-            IconButton(onClick = { onMove(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
-            }
+        IconButton(onClick = { move(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
+            Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
+        }
+        IconButton(onClick = { move(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
+            Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
         }
     }
 }
@@ -2165,15 +2179,19 @@ fun StorageSettingsScreen(
         item(key = "limit", contentType = "cacheLimit") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectedToggleGroup(
-                    options = listOf(128, 256, 512, 1024),
+                    options = listOf(0, 128, 256, 512, 1024),
                     selected = cacheLimitMb,
                     onSelect = onCacheLimit,
-                    label = { if (it >= 1024) "${it / 1024} GB" else "$it MB" },
+                    label = { when {
+                        it == 0 -> "关闭"
+                        it >= 1024 -> "${it / 1024} GB"
+                        else -> "$it MB"
+                    } },
                     modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 )
                 SettingsNote(
-                    if (LocalAppWindow.current.isTv) "电视盒子存储空间小，默认 256 MB。超过上限时先删最久没播放的缓存。"
-                    else "默认 512 MB。超过上限时先删最久没播放的缓存；调低后立即生效。",
+                    if (LocalAppWindow.current.isTv) "电视盒子存储空间小，默认 256 MB。超过上限时先删最久没播放的缓存；选「关闭」只在线播放。"
+                    else "默认 512 MB。超过上限时先删最久没播放的缓存；调低或关闭后立即生效。",
                 )
             }
         }
@@ -2186,7 +2204,8 @@ fun StorageSettingsScreen(
                     onClick = null,
                     icon = Icons.Filled.History,
                     iconTone = IconTone.Tertiary,
-                    summary = "${formatBytes(cacheBytes)} · 清除后播放时会重新缓存",
+                    summary = if (cacheLimitMb == 0) "已关闭 · 只在线播放，不写入缓存"
+                    else "${formatBytes(cacheBytes)} · 清除后播放时会重新缓存",
                     showChevron = false,
                     trailing = {
                         TextButton(onClick = onClearCache, enabled = cacheBytes > 0, modifier = Modifier.tvFocusRing(CircleShape)) { Text("清除") }

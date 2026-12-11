@@ -3,8 +3,8 @@ package com.github.mytv.music.playback
 import com.github.mytv.music.playback.karaoke.Karaoke
 import androidx.media3.common.PlaybackParameters
 import com.github.mytv.music.AppLog
+import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.native.MHubTls
-import com.github.mytv.music.data.subsonic.SubsonicRoutingDataSourceFactory
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -84,7 +85,11 @@ class PlaybackService : MediaSessionService() {
     private var crossfade: CrossfadeController? = null
     private var buttonStateJob: Job? = null
     private var audioFocusJob: Job? = null
+    private var audioOutputJob: Job? = null
     private var karaokeJob: Job? = null
+    /** 音频输出方式；每次格式协商（换歌、换源、换解码器）现读，见 [RhythmAudioSink.getFormatSupport]。 */
+    @Volatile
+    private var audioOutputMode = AudioOutputMode.Auto
     private var advertisedFavoriteCommand: SessionCommand? = null
     private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
@@ -139,14 +144,10 @@ class PlaybackService : MediaSessionService() {
         // 主机的地址交给 OkHttp，别的源照旧走系统默认那套。见 MHubTls。
         // 最外面再包一层 B 站 CDN 的防盗链：ExoPlayer 默认那把 UA 会被 *.bilivideo.com 403，
         // 取流拿到的地址自己放不出来。见 BilibiliCdnFactory。
-        val upstream = BilibiliCdnFactory(
-            fallback = MHubTls.RoutingFactory(
-                fallback = SubsonicRoutingDataSourceFactory(
-                    clients = { app?.subsonic?.routingClients().orEmpty() },
-                    fallback = app?.cloud?.routing(playbackDefaultDataSourceFactory(this))
-                        ?: playbackDefaultDataSourceFactory(this),
-                ),
-            )
+        // 汽水边下边解的增长文件要先拦下来：没下到的区域要阻塞等待，普通 FileDataSource 会直接 EOF
+        val upstream = SodaStreamDataSourceFactory(
+            fallback = app?.streamDataSourceFactory
+                ?: BilibiliCdnFactory(fallback = MHubTls.RoutingFactory(fallback = playbackDefaultDataSourceFactory(this))),
         )
         val baseFactory = DefaultMediaSourceFactory(
                 cache?.let {
@@ -161,6 +162,7 @@ class PlaybackService : MediaSessionService() {
                             uri.scheme == "content" || uri.scheme == "file" ||
                                 host == YUNTING_LIVE_HOST || (host.endsWith(".radio.cn") && uri.path.orEmpty().endsWith(".m3u8"))
                         },
+                        cacheEnabled = { PlaybackCachePolicy.enabled },
                     )
                 } ?: upstream,
                 ApeExtractorsFactory(DefaultExtractorsFactory()),
@@ -237,6 +239,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         startButtonStateUpdates(app)
         observeExclusivePlayback(app)
+        observeAudioOutputMode(app)
         observeKaraokeKey(app)
     }
 
@@ -265,6 +268,20 @@ class PlaybackService : MediaSessionService() {
                 .map { it.exclusivePlayback }
                 .distinctUntilChanged()
                 .collect { exclusive -> player?.setAudioAttributes(MEDIA_ATTRIBUTES, exclusive) }
+        }
+    }
+
+    /**
+     * 音频输出方式：只更新这里记的值。真正生效在格式协商时——渲染器每换一首 / 换一个流都会
+     * 重新问一遍 [RhythmAudioSink]，所以改完在下一首（或重新起播）按新模式走，不用重建播放器。
+     */
+    private fun observeAudioOutputMode(app: MyMusicApp?) {
+        if (app == null) return
+        audioOutputJob = app.appScope.launch {
+            app.settings.state
+                .map { it.audioOutputMode }
+                .distinctUntilChanged()
+                .collect { audioOutputMode = it }
         }
     }
 
@@ -306,8 +323,13 @@ class PlaybackService : MediaSessionService() {
         app?.let {
             builder.setRenderersFactory(
                 // FLAC 统一用内嵌的 libFLAC，绕开厂商 24 位解码器的卡死/静音；其它格式不受影响
-                RhythmRenderersFactory(this, it.rhythmAnalyzer, source, crossfadeParams[source])
-                    .apply { setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER) },
+                RhythmRenderersFactory(
+                    this,
+                    it.rhythmAnalyzer,
+                    source,
+                    crossfadeParams[source],
+                    modeProvider = { audioOutputMode },
+                ).apply { setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER) },
             )
         }
         val created = builder.build()
@@ -471,11 +493,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun ensureForegroundOrStop() {
         if (isPlaybackOngoing()) return
-        val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(GUARD_CHANNEL) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(GUARD_CHANNEL, getString(R.string.playback_resume_channel), NotificationManager.IMPORTANCE_LOW)
-            )
+        val manager = getSystemService(NotificationManager::class.java) ?: run {
+            stopSelf()
+            return
         }
         val notification = NotificationCompat.Builder(this, GUARD_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_mymusic)
@@ -483,14 +503,21 @@ class PlaybackService : MediaSessionService() {
             .setSilent(true)
             .build()
         runCatching {
+            if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(GUARD_CHANNEL) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(GUARD_CHANNEL, getString(R.string.playback_resume_channel), NotificationManager.IMPORTANCE_LOW)
+                )
+            }
             ServiceCompat.startForeground(
                 this,
                 GUARD_NOTIFICATION_ID,
                 notification,
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
             )
+        }.onFailure {
+            AppLog.w("PlaybackService", "续播失败提示不可用，停止服务：${it.message}")
         }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -509,6 +536,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         buttonStateJob?.cancel()
         audioFocusJob?.cancel()
+        audioOutputJob?.cancel()
         karaokeJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
@@ -648,12 +676,18 @@ class ResumeButtonReceiver : MediaButtonReceiver() {
  * 把它单独写成一份清单，这里把两段拼成一个媒体项：播放位置、歌词、进度条仍然是一首歌。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class AppleIntroMediaSourceFactory(
+internal class AppleIntroMediaSourceFactory(
     private val base: MediaSource.Factory,
 ) : MediaSource.Factory {
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val main = base.createMediaSource(mediaItem)
+        // 队列里还没解析的整曲（最近播放存的是清空过的地址）主源是空地址的 Progressive 源：
+        // ConcatenatingMediaSource2 不接受没有占位时长的 Progressive 源，抛异常会让
+        // ExoPlayer.setMediaItems 整份队列都装不进去（点了没反应，播放器 0 首）。
+        // 等这首轮到、地址解析成 HLS 后播放侧会重建媒体项，那时再拼开头段。
+        val mainUri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
+        if (!mainUri.contains(".m3u8", ignoreCase = true)) return main
         val introUrl = mediaItem.mediaMetadata.extras
             ?.getString(AppleWidevineDrmCallback.EXTRA_DRM_INTRO_URL)
             ?.takeIf { it.isNotBlank() } ?: return main
@@ -695,6 +729,7 @@ private class RhythmRenderersFactory(
     private val analyzer: RhythmAnalyzer,
     private val source: Int,
     private val crossfadeParams: CrossfadeParams,
+    private val modeProvider: () -> AudioOutputMode,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
@@ -703,23 +738,51 @@ private class RhythmRenderersFactory(
     ): AudioSink {
         // 伴唱减人声放最前：后面的律动分析、音量和交叉淡化都看减完的声音
         val vocal = VocalMixAudioProcessor(source)
-        return RhythmAudioSink(
-            DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioProcessors(
-                    arrayOf(
-                        vocal,
-                        TeeAudioProcessor(analyzer.sink(source)),
-                        VolumeGainAudioProcessor(),
-                        CrossfadeAudioProcessor(crossfadeParams),
-                    )
+        // 底层 sink 的能力里带上基础直通编码（见 passthroughCapabilities）；是否真的直通由
+        // RhythmAudioSink 在格式协商时按设置和设备实时能力决定。
+        // 带 Context 的 Builder 会忽略 setAudioCapabilities、自己监听 HDMI，只能用不带 Context 的版本。
+        @Suppress("DEPRECATION")
+        val sink = DefaultAudioSink.Builder()
+            .setAudioCapabilities(passthroughCapabilities(context))
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessors(
+                arrayOf(
+                    vocal,
+                    TeeAudioProcessor(analyzer.sink(source)),
+                    VolumeGainAudioProcessor(),
+                    CrossfadeAudioProcessor(crossfadeParams),
                 )
-                .build(),
-            analyzer,
-            source,
-            vocal,
-        )
+            )
+            .build()
+        return RhythmAudioSink(sink, analyzer, source, vocal, context, modeProvider)
+    }
+
+    /**
+     * 底层 sink 的音频能力：设备上报的 PCM 编码照旧保留；AC-3 / E-AC-3 / DTS 这三样基础压缩
+     * 编码强制带上（电视漏报、或数字音频输出没打开时也能试直通）。JOC、DTS-HD、TrueHD 这些
+     * 高阶编码只在设备自己上报时加入——强行声明一个只支持 E-AC-3 的设备能放 JOC，AudioTrack
+     * 初始化会直接失败，反而比退回基础层更糟。
+     */
+    @Suppress("DEPRECATION")
+    private fun passthroughCapabilities(context: Context): AudioCapabilities {
+        val device = runCatching { AudioCapabilities.getCapabilities(context) }
+            .getOrDefault(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+        val encodings = buildList {
+            add(C.ENCODING_PCM_16BIT)
+            if (device.supportsEncoding(C.ENCODING_PCM_FLOAT)) add(C.ENCODING_PCM_FLOAT)
+            if (device.supportsEncoding(C.ENCODING_PCM_24BIT)) add(C.ENCODING_PCM_24BIT)
+            if (device.supportsEncoding(C.ENCODING_PCM_32BIT)) add(C.ENCODING_PCM_32BIT)
+            add(C.ENCODING_AC3)
+            add(C.ENCODING_E_AC3)
+            add(C.ENCODING_DTS)
+            if (device.supportsEncoding(C.ENCODING_DTS_HD)) add(C.ENCODING_DTS_HD)
+            if (device.supportsEncoding(C.ENCODING_DOLBY_TRUEHD)) add(C.ENCODING_DOLBY_TRUEHD)
+            if (device.supportsEncoding(C.ENCODING_E_AC3_JOC)) add(C.ENCODING_E_AC3_JOC)
+            if (device.supportsEncoding(C.ENCODING_AC4)) add(C.ENCODING_AC4)
+            if (device.supportsEncoding(C.ENCODING_DTS_UHD_P2)) add(C.ENCODING_DTS_UHD_P2)
+        }
+        return AudioCapabilities(encodings.toIntArray(), 10)
     }
 
     override fun buildAudioRenderers(
