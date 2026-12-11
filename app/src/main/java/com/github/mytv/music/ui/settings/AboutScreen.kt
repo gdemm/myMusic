@@ -144,41 +144,12 @@ fun AboutScreen(
 
     SettingsPage(SettingsSection.About, embedded, onBack, subtitle = "版本 ${update.currentVersionName.ifBlank { "1.0" }}（构建 ${update.currentVersionCode}）") {
         item(key = "head", contentType = "appHeader") { AppHeader(update.currentVersionName, update.currentVersionCode) }
-        if (showCard && info != null) {
-            item(key = "update", contentType = "updateCard") {
-                UpdateCard(update, actions, progress)
-            }
-        }
-        if (info == null && update.error.isNotBlank() && !isChecking) {
-            item(key = "error", contentType = "error") {
-                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErrorBlock("检查更新失败：${update.error}", onRetry = ::check)
-                    TextButton(onClick = actions::openReleasePage, modifier = Modifier.tvFocusRing(CircleShape)) {
-                        Text("在浏览器打开发布页")
-                    }
-                }
-            }
-        }
         item(key = "rows", contentType = "settingsGroup") {
             SegmentedGroup(Modifier.padding(top = 12.dp)) {
                 ListRow(
-                    title = "检查更新",
-                    index = 0,
-                    count = 9,
-                    onClick = ::check,
-                    icon = Icons.Filled.Refresh,
-                    summary = checkSummary,
-                    showChevron = false,
-                    trailing = if (isChecking) {
-                        { LoadingIndicator(Modifier.size(32.dp)) }
-                    } else {
-                        null
-                    },
-                )
-                ListRow(
                     title = "问题反馈",
-                    index = 1,
-                    count = 9,
+                    index = 0,
+                    count = 8,
                     onClick = {
                         if (crashReportLoaded) {
                             if (crashReport != null) showCrashReport = true
@@ -194,8 +165,8 @@ fun AboutScreen(
                 )
                 ListRow(
                     title = "GitHub 镜像源",
-                    index = 2,
-                    count = 9,
+                    index = 1,
+                    count = 8,
                     onClick = { showMirrorPicker = true },
                     icon = Icons.Filled.CloudDownload,
                     summary = when (state.githubMirror) {
@@ -206,24 +177,24 @@ fun AboutScreen(
                 )
                 ListRow(
                     title = "隐私说明",
-                    index = 3,
-                    count = 9,
+                    index = 2,
+                    count = 8,
                     onClick = onPrivacy,
                     icon = Icons.Filled.PrivacyTip,
                     summary = "哪些数据留在本机，哪些会离开",
                 )
                 ListRow(
                     title = "开源许可",
-                    index = 4,
-                    count = 9,
+                    index = 3,
+                    count = 8,
                     onClick = onLicenses,
                     icon = Icons.Filled.Code,
                     summary = "AGPL-3.0 · music-lib、Folia 模组、Rush、AMLL 与第三方依赖",
                 )
                 ListRow(
                     title = "项目主页",
-                    index = 5,
-                    count = 9,
+                    index = 4,
+                    count = 8,
                     onClick = { openUri(PROJECT_URL) },
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                     summary = "github.com/mytv-android/myMusic",
@@ -231,8 +202,8 @@ fun AboutScreen(
                 )
                 ListRow(
                     title = "Telegram 群组",
-                    index = 6,
-                    count = 9,
+                    index = 5,
+                    count = 8,
                     onClick = { openUri(TELEGRAM_URL) },
                     icon = Icons.Filled.Group,
                     summary = "t.me/mytv_android_channel",
@@ -240,8 +211,8 @@ fun AboutScreen(
                 )
                 ListRow(
                     title = "复制诊断信息",
-                    index = 7,
-                    count = 9,
+                    index = 6,
+                    count = 8,
                     onClick = {
                         scope.launch {
                             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("myMusic 诊断信息", actions.diagnostics())))
@@ -255,8 +226,8 @@ fun AboutScreen(
                 )
                 ListRow(
                     title = "导出日志文件",
-                    index = 8,
-                    count = 9,
+                    index = 7,
+                    count = 8,
                     onClick = {
                         scope.launch { snackbar.showSnackbar(actions.exportLog()) }
                     },
