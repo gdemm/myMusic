@@ -52,7 +52,6 @@ import com.github.mytv.music.aggregate.PlaybackMode
 import com.github.mytv.music.data.INTERFACE_SCALE_DEFAULT
 import com.github.mytv.music.data.LyricAutoSwitch
 import com.github.mytv.music.data.sync.SyncUiState
-import com.github.mytv.music.data.update.UpdateUiState
 import com.github.mytv.music.playback.EqPresets
 import com.github.mytv.music.playback.EqualizerUiState
 import com.github.mytv.music.playback.PlayerVolumeState
@@ -78,13 +77,11 @@ import kotlin.coroutines.cancellation.CancellationException
 @Immutable
 internal data class SettingsOverview(
     val values: Map<SettingsSection, String>,
-    val updateAvailable: Boolean,
 )
 
 internal fun settingsOverview(
     state: MusicUiState,
     sync: SyncUiState,
-    update: UpdateUiState,
     equalizer: EqualizerUiState,
     cacheBytes: Long,
     downloadsBytes: Long,
@@ -99,9 +96,7 @@ internal fun settingsOverview(
     }
     val servers = com.github.mytv.music.data.subsonic.SubsonicAccount.fromCookies(state.cookies).size
     val account = sync.account
-    val info = update.info
-    val updateAvailable = info != null
-    val version = "版本 ${update.currentVersionName.ifBlank { "1.0" }}（构建 ${update.currentVersionCode}）"
+    val version = "版本 ${com.github.mytv.music.BuildConfig.VERSION_NAME}（构建 ${com.github.mytv.music.BuildConfig.VERSION_CODE}）"
     return SettingsOverview(
         values = mapOf(
             SettingsSection.Appearance to buildString {
@@ -140,9 +135,8 @@ internal fun settingsOverview(
             SettingsSection.LocalMusic to localMusic,
             SettingsSection.InputPanel to "扫码输入",
             SettingsSection.Storage to "缓存 ${formatBytes(cacheBytes)} · 下载 ${formatBytes(downloadsBytes)}",
-            SettingsSection.About to if (updateAvailable) "$version · 发现新版本 ${info?.versionName.orEmpty()}（构建 ${info?.versionCode ?: 0}）" else version,
+            SettingsSection.About to version,
         ),
-        updateAvailable = updateAvailable,
     )
 }
 
@@ -371,7 +365,6 @@ private fun SettingsGroups(
         SettingsSection.groupsFor(LocalAppWindow.current.isTv).forEach { group ->
             SegmentedGroup {
                 group.forEachIndexed { index, section ->
-                    val badge = section == SettingsSection.About && overview.updateAvailable
                     ListRow(
                         title = section.title,
                         index = index,
@@ -383,14 +376,6 @@ private fun SettingsGroups(
                         summary = overview.values[section].orEmpty(),
                         selected = section == selected,
                         showChevron = !twoPane,
-                        trailing = if (badge) {
-                            {
-                                NewBadge()
-                                if (!twoPane) Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        } else {
-                            null
-                        },
                     )
                 }
             }
@@ -398,19 +383,6 @@ private fun SettingsGroups(
     }
 }
 
-@Composable
-private fun NewBadge() {
-    Box(
-        Modifier
-            .heightIn(min = 20.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.error)
-            .padding(horizontal = 7.dp, vertical = 1.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("新", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onError)
-    }
-}
 
 /** 总览里“播放页”一行的歌词动画部分：固定用经典时不写，固定其他模式写模式名，自动换时写“随机”“按速度”。 */
 private fun lyricStageSummary(state: MusicUiState): String? = when (state.lyricStage.auto) {

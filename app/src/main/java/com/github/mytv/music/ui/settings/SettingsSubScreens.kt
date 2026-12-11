@@ -2367,8 +2367,6 @@ private fun platformReportSummary(providerId: String, state: MusicUiState): Stri
 
 // ======================= 开源许可 / 隐私说明 =======================
 
-private const val LICENSE_URL = "https://github.com/mytv-android/myMusic/blob/main/LICENSE"
-private const val NOTICES_URL = "https://github.com/mytv-android/myMusic/blob/main/THIRD_PARTY_NOTICES.md"
 private const val GPL3_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 
 /** MIT 许可的条款正文（版权行之后的部分）。 */
@@ -2427,13 +2425,6 @@ fun LicensesScreen(onBack: () -> Unit, embedded: Boolean = false) {
                 body = "myMusic 的应用代码与移植的平台层均以 AGPL-3.0 发布。",
                 index = 0,
                 count = 1,
-                footer = {
-                    TextButton(onClick = { openUri(LICENSE_URL) }, modifier = Modifier.tvFocusRing(CircleShape)) {
-                        Text("查看完整文本")
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
-                    }
-                },
             )
         }
         item(key = "thirdHead", contentType = "sectionHeader") { SectionLabel("上游与第三方") }
@@ -2467,13 +2458,6 @@ fun LicensesScreen(onBack: () -> Unit, embedded: Boolean = false) {
                 body = FOLIA_MIT_NOTICE,
                 index = 0,
                 count = 1,
-                footer = {
-                    TextButton(onClick = { openUri(NOTICES_URL) }, modifier = Modifier.tvFocusRing(CircleShape)) {
-                        Text("查看完整第三方声明")
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
-                    }
-                },
             )
         }
         item(key = "note", contentType = "note") {

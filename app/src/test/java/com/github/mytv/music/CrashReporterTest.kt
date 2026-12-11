@@ -1,6 +1,5 @@
 package com.github.mytv.music
 
-import java.net.URLDecoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -83,25 +82,5 @@ class CrashReporterTest {
         assertTrue(report.contains("Recent AppLog (0 entries):\n(none)"))
     }
 
-    @Test
-    fun `issue url contains only short environment and paste instructions`() {
-        val url = CrashReportText.issueUrl(environment.summary())
-        val decoded = URLDecoder.decode(url, Charsets.UTF_8.name())
 
-        assertTrue(url.startsWith("https://github.com/mytv-android/myMusic/issues/new?title="))
-        assertTrue(decoded.contains(environment.summary()))
-        assertTrue(decoded.contains("请说明操作步骤、实际结果和能否复现"))
-        assertTrue(decoded.contains("复制完整报告并粘贴到这里"))
-        assertTrue(decoded.contains("链接不含堆栈，也不会自动上传"))
-        assertFalse(decoded.contains("Recent AppLog"))
-        assertFalse(decoded.contains("Exception:"))
-    }
-
-    @Test
-    fun `issue url remains bounded for unusually long unicode device fields`() {
-        val url = CrashReportText.issueUrl("设备".repeat(500))
-
-        assertTrue("Issue URL 过长：${url.length}", url.length <= 2048)
-        assertFalse(url.contains("设备".repeat(500)))
-    }
 }

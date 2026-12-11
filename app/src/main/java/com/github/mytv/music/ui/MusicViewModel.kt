@@ -191,10 +191,6 @@ import com.github.mytv.music.data.native.NetEaseProvider
 import com.github.mytv.music.data.native.PlaylistWriteException
 import com.github.mytv.music.data.native.PlaylistWriteFailure
 import com.github.mytv.music.data.sync.SyncStrategy
-import com.github.mytv.music.data.update.UpdatePhase
-import com.github.mytv.music.data.update.UpdatePrompt
-import com.github.mytv.music.data.update.UpdateUiState
-import com.github.mytv.music.data.update.updatePromptFor
 import com.github.mytv.music.lyricon.LyriconController
 import com.github.mytv.music.lyricon.LyriconMapper
 import com.github.mytv.music.lyricon.LyriconTrackInput
@@ -411,8 +407,6 @@ data class MusicUiState(
     /** 交叉淡化还是智能过渡，见 [com.github.mytv.music.data.CrossfadeMode]。 */
     val crossfadeMode: com.github.mytv.music.data.CrossfadeMode = com.github.mytv.music.data.CrossfadeMode.Automix,
     val cacheLimitMb: Int = 512,
-    /** 更新检查与下载用哪条 GitHub 线路，见 [com.github.mytv.music.data.GithubMirror]。 */
-    val githubMirror: com.github.mytv.music.data.GithubMirror = com.github.mytv.music.data.GithubMirror.Auto,
     val reduceMotion: Boolean = false,
     val volumeNormalization: Boolean = false,
     /** 播放器音量（0..100），独立于系统音量；100 等于不改动，见 [setPlayerVolume]。 */
@@ -735,11 +729,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 本轮播放里已经试过并失败的平台（按曲目）：换源重试要累积排除，不然会在两个源之间来回切。 */
     private val failoverExcluded = mutableMapOf<String, MutableSet<String>>()
-    private var updateDownloadJob: Job? = null
-    private var pendingUpdateInstall = false
-    private var installLaunching = false
-    private var installPermissionAttempts = 0
-    private var lastUpdateAttemptAt = 0L
     private var splitOverrideKeys: Set<String> = emptySet()
     private var mergeTargets: Map<String, String> = emptyMap()
     private var aggregateSongs: Map<String, List<Song>> = emptyMap()
@@ -788,11 +777,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     val syncState = app.sync.state
     val syncEvents = app.sync.events
-    val updateState = app.update.state
-    // 下载进度独立读取，版本、按钮和设置摘要不随每个进度更新重组。
-    val updateDetails = updateState.map { it.copy(progress = 0f) }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), updateState.value.copy(progress = 0f))
     val equalizerState = app.equalizer.state
     val sleepTimer = app.sleepTimer.state
 
@@ -951,7 +935,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 ?: com.github.mytv.music.data.CrossfadeMode.Automix,
             // -1 是没设置过、用设备默认；0 是用户关掉了缓存，原样带到界面上
             cacheLimitMb = settings.cacheLimitMb.let { if (it < 0) app.defaultCacheLimitMb() else it },
-            githubMirror = settings.githubMirror,
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
@@ -1176,17 +1159,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 loadPlaylists(providerId = settings.playlistsSource.ifBlank { null }, force = true)
             }
             app.sync.syncIfStaleOnForeground()
-        }
-        viewModelScope.launch {
-            // 每次打开 App 都检查更新；发现新版本弹一次更新弹窗等用户确认，不再自动下载
-            uiLaunched.first { it }
-            checkUpdatesInBackground()
-        }
-        // 更新包一进入 Ready 就打开系统安装器，不等人点按钮；界面不在前台（组件在后台起播）时等回到 App 由 onAppForeground 拉起
-        viewModelScope.launch {
-            updateState.map { it.phase }.distinctUntilChanged().collect { phase ->
-                if (phase == UpdatePhase.Ready && ForegroundActivity.get() != null) launchUpdateInstaller()
-            }
         }
         // 当前形状由播放层抽：切歌、改形状设置时抽好，播放页和桌面小组件读同一个值
         viewModelScope.launch {
@@ -9679,11 +9651,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         message(if (value) "已开启播放上报，推荐会跟着听歌记录走" else "已关闭播放上报，不再回传播放记录")
     }
 
-    /** 更新线路：写入设置后立即丢弃测速缓存，下一次检查按新线路排序。 */
-    fun setGithubMirror(value: com.github.mytv.music.data.GithubMirror) = viewModelScope.launch {
-        app.settings.githubMirror(value)
-        message(if (value == com.github.mytv.music.data.GithubMirror.Auto) "已恢复自动测速" else "更新将优先走 ${value.label}")
-    }
 
     fun logout(providerId: String = settingsState.value.provider) = viewModelScope.launch {
         app.repository.onLogout(providerId)
@@ -10183,111 +10150,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         else -> id
     }
 
-    // ---------- update ----------
-
-    /**
-     * 启动和回前台时检查更新。发现新版本只把状态停在 Available，由 [updatePrompt] 弹出更新弹窗等用户
-     * 确认，不再自动下载：车机上自动下载完接着自动拉起安装器，装不上就把用户卡在一次失败的安装里。
-     */
-    private fun checkUpdatesInBackground() {
-        lastUpdateAttemptAt = SystemClock.elapsedRealtime()
-        viewModelScope.launch {
-            app.update.check(manual = false)
-        }
-    }
-
-    fun checkForUpdates() {
-        viewModelScope.launch {
-            app.update.check(manual = true)
-        }
-    }
-
-    /** 收起下载失败的提示，应用不再被它占着；下次复查发现同一版本会重新下载。 */
-    fun dismissUpdate() = app.update.dismissUpdate()
-
-    suspend fun checkForUpdatesNow(): UpdateUiState {
-        app.update.check(manual = true)
-        return app.update.state.value
-    }
-
-    /** 用户点过「暂不更新」的版本号；0 表示没有。只对同一个版本生效，重启进程后重新弹窗。 */
-    private val _updatePromptPostponed = MutableStateFlow(0L)
-
-    fun downloadUpdate() {
-        when (updateState.value.phase) {
-            UpdatePhase.Downloading, UpdatePhase.Verifying -> return
-            // 已经下好就只负责安装；下载成功但安装失败的文件也留着，重试不重复下载。
-            UpdatePhase.Ready -> {
-                installUpdate()
-                return
-            }
-            UpdatePhase.Error -> {
-                if (updateState.value.file != null) {
-                    installUpdate()
-                    return
-                }
-            }
-            else -> Unit
-        }
-        updateDownloadJob?.cancel()
-        updateDownloadJob = viewModelScope.launch { app.update.download() }
-    }
-
-    /**
-     * 更新提示该长什么样：弹窗（等用户确认）/ 一条可点开的提醒（用户本次运行点过「暂不更新」）/ 不显示。
-     * 弹窗和提醒都只在真有新版本时出现，下载、校验、安装过程中不占位置。
-     */
-    val updatePrompt: StateFlow<UpdatePrompt> =
-        combine(updateState, _updatePromptPostponed) { state, postponed ->
-            updatePromptFor(state.phase, state.info?.versionCode, postponed)
-        }
-            .distinctUntilChanged()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UpdatePrompt.None)
-
-    /** 弹窗里点「暂不更新」：本次运行不再弹同一个版本，改成底部一条可以点开的提醒。 */
-    fun postponeUpdate() {
-        _updatePromptPostponed.value = updateState.value.info?.versionCode ?: 0L
-    }
-
-    /** 点提醒条重新打开更新弹窗。 */
-    fun reopenUpdatePrompt() {
-        _updatePromptPostponed.value = 0L
-    }
-
-    fun installUpdate() {
-        viewModelScope.launch { launchUpdateInstaller() }
-    }
-
-    /**
-     * 通过 PackageInstaller 提交更新。需要授权时留给浮层卡片说明并让用户点过去；
-     * 从授权设置返回后由 [onAppForeground] 重新检查并继续安装。
-     */
-    private suspend fun launchUpdateInstaller() {
-        if (installLaunching) return
-        val file = updateState.value.file ?: return
-        installLaunching = true
-        try {
-            app.update.install(file)
-            pendingUpdateInstall = false
-        } finally {
-            installLaunching = false
-        }
-    }
-
-    fun openInstallPermission() {
-        viewModelScope.launch {
-            if (installPermissionAttempts++ < MAX_INSTALL_PERMISSION_ATTEMPTS) {
-                // 回来时要再试一次安装；设置页打不开时 openInstallPermissionSettings 已转交系统安装器或手动安装提示
-                pendingUpdateInstall = app.update.openInstallPermissionSettings()
-            } else {
-                app.update.exportForManualInstall()
-            }
-        }
-    }
-
-    fun openReleasePage() = app.update.openReleasePage()
-
-    fun clearUpdateError() = app.update.clearError()
 
     // ---------- equalizer ----------
 
@@ -10306,21 +10168,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         app.sync.syncIfStaleOnForeground()
         if (_settingsReady.value) viewModelScope.launch { syncSavedFloatingLyrics() }
         if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
-        val update = updateState.value
-        if (pendingUpdateInstall) {
-            // 从“安装未知来源”设置页返回：授权了就继续，未授权仍留在权限卡片。
-            pendingUpdateInstall = false
-            if (app.update.canInstallPackages() && update.file != null) {
-                viewModelScope.launch { launchUpdateInstaller() }
-            }
-        }
-        // 没有待安装的更新时定期复查，发现新版本同样弹窗；上次失败也重试一次
-        val phase = updateState.value.phase
-        if ((phase == UpdatePhase.Idle || phase == UpdatePhase.Error) &&
-            SystemClock.elapsedRealtime() - lastUpdateAttemptAt > UPDATE_RECHECK_INTERVAL_MS
-        ) {
-            checkUpdatesInBackground()
-        }
         resumeIfInterrupted()
     }
 
@@ -10361,70 +10208,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun isTvLayout(): Boolean =
         getApplication<Application>().isTelevision() || settingsState.value.layoutMode == LayoutMode.Tv.name
 
-    fun diagnostics(): String {
-        val context = getApplication<Application>()
-        val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
-        val code = when {
-            info == null -> ""
-            android.os.Build.VERSION.SDK_INT >= 28 -> info.longVersionCode.toString()
-            else -> info.versionCode.toString()
-        }
-        val enabled = enabledProviders().joinToString("、") { it.name }
-        val log = AppLog.snapshot()
-        return buildString {
-            appendLine("myMusic 诊断信息")
-            appendLine("版本：${info?.versionName.orEmpty()} ($code)")
-            appendLine("设备：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-            appendLine("Android：${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
-            appendLine("启用平台：$enabled")
-            appendLine("汽水签名器：${signerStatus()}")
-            appendLine("同步：${syncState.value.message.ifBlank { syncState.value.error.ifBlank { syncState.value.status.name } }}")
-            appendLine("更新：${updateState.value.error.ifBlank { updateState.value.message.ifBlank { updateState.value.phase.name } }}")
-            if (log.isEmpty()) {
-                appendLine("运行日志：空")
-            } else {
-                appendLine("运行日志（${log.size} 条，最早 ${AppLog.timeOf(log.first())}）：")
-                log.forEach { appendLine(it.format()) }
-            }
-            append("本信息不包含 Cookie、令牌或播放地址。")
-        }
-    }
-
-    /**
-     * 把运行日志写成文件并唤起系统分享。日志可能几百条，剪贴板不好使，
-     * 走文件 + ACTION_SEND 才能整份带出去。
-     */
-    fun exportLog(): String {
-        val context = getApplication<Application>()
-        val text = AppLog.exportText()
-        if (text.isBlank()) return "还没有日志"
-        val dir = java.io.File(context.cacheDir, "logs").apply { mkdirs() }
-        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
-            .format(java.util.Date())
-        val file = java.io.File(dir, "mymusic-$stamp.txt")
-        runCatching { file.writeText(text) }.onFailure { return "写日志文件失败：${it.message}" }
-        val uri = runCatching {
-            androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrNull() ?: return "无法生成分享用的 content URI"
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            putExtra(android.content.Intent.EXTRA_SUBJECT, "myMusic 日志 $stamp")
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(
-            android.content.Intent.createChooser(intent, "导出日志")
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        return "已导出 ${AppLog.snapshot().size} 条日志"
-    }
-
-    /** 诊断信息里的签名器状态：只说公共 / 自定义 / 关闭，不带地址和 Token。 */
-    private fun signerStatus(): String = when {
-        !settingsState.value.sodaSignerEnabled -> "已关闭"
-        settingsState.value.sodaSignerUrl.isBlank() -> "SodaM 公共签名服务"
-        else -> "自定义"
-    }
 
     /** 加进歌单后提示里的“上传”：打开全局的上传面板。 */
     fun openUploadSheet(ids: List<String>) = app.localUploads.openSheet(ids)
@@ -10470,7 +10253,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         progressJob?.cancel()
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
-        app.update.cancelDownload()
         controllerFuture?.cancel(true)
         controller?.release()
         super.onCleared()
@@ -10503,7 +10285,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         const val SODA_SOURCE = "soda"
 
         /** 授权页最多打开两次还装不上，就认定这台设备走不通那条路，转手动安装。 */
-        const val MAX_INSTALL_PERMISSION_ATTEMPTS = 2
 
         /**
          * 下载时这些状态码说明这条取流地址本身失效了（签名地址过期、CDN 换了节点、
@@ -10604,7 +10385,6 @@ private const val LIVE_RETRY_WINDOW_MS = 60_000L
 private const val MAX_LIVE_RETRIES = 2
 
 /** 回前台复查更新的最小间隔；启动时无论如何都会查一次。 */
-private const val UPDATE_RECHECK_INTERVAL_MS = 30L * 60 * 1000
 
 /** 扫码登录的轮询窗口：要盖住二维码自己的有效期（实测 3～5 分钟），否则后到的扫码没人接。 */
 private const val QR_POLL_WINDOW_MS = 310_000L

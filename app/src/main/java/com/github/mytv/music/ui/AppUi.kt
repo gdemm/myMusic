@@ -131,7 +131,6 @@ import com.github.mytv.music.data.stats.StatsFormat
 import com.github.mytv.music.data.stats.StatsPeriod
 import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.sync.SyncStrategy
-import com.github.mytv.music.data.update.InstallResult
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -445,8 +444,6 @@ class MusicActions(private val model: MusicViewModel) {
 
     /** 播放上报总开关：是否把播放记录回传给平台（见 PlayReporter）。 */
     fun setPlayReportEnabled(value: Boolean) = model.setPlayReportEnabled(value)
-    /** 更新线路（见 GithubMirror）。 */
-    fun setGithubMirror(value: com.github.mytv.music.data.GithubMirror) = model.setGithubMirror(value)
     fun logout(providerId: String) = model.logout(providerId)
     fun startQrLogin(providerId: String, type: String) = model.startQrLogin(providerId, type)
     fun cancelLogin() = model.cancelLogin()
@@ -491,16 +488,6 @@ class MusicActions(private val model: MusicViewModel) {
     val transfer: kotlinx.coroutines.flow.StateFlow<TransferUi> get() = model.transfer
     val importDone: kotlinx.coroutines.flow.StateFlow<Int> get() = model.importDone
 
-    fun checkUpdates() = model.checkForUpdates()
-    suspend fun checkUpdatesNow(): com.github.mytv.music.data.update.UpdateUiState = model.checkForUpdatesNow()
-    fun downloadUpdate() = model.downloadUpdate()
-    fun installUpdate() = model.installUpdate()
-    fun openInstallPermission() = model.openInstallPermission()
-    fun openReleasePage() = model.openReleasePage()
-    fun clearUpdateError() = model.clearUpdateError()
-    fun dismissUpdate() = model.dismissUpdate()
-    fun postponeUpdate() = model.postponeUpdate()
-    fun reopenUpdatePrompt() = model.reopenUpdatePrompt()
 
     fun setEqEnabled(value: Boolean) = model.setEqualizerEnabled(value)
     fun selectEqPreset(id: String) = model.selectEqualizerPreset(id)
@@ -508,8 +495,6 @@ class MusicActions(private val model: MusicViewModel) {
     fun resetEq() = model.resetEqualizer()
     fun saveEqCustom() = model.saveEqualizerCustom()
 
-    fun diagnostics(): String = model.diagnostics()
-    fun exportLog(): String = model.exportLog()
 }
 
 /** “正在播放”入口点按后去哪，读屏和 onClickLabel 用。 */

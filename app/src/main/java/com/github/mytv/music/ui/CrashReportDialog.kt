@@ -28,7 +28,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.CrashReport
@@ -50,7 +49,6 @@ fun CrashReportDialog(
 ) {
     val clipboard = LocalClipboard.current
     val snackbar = LocalAppSnackbar.current
-    val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tv = LocalAppWindow.current.isTv
@@ -114,15 +112,6 @@ fun CrashReportDialog(
                         modifier = Modifier.focusRequester(copyFocus).tvFocusRing(buttonShape),
                     ) {
                         Text("复制完整报告")
-                    }
-                    TextButton(
-                        onClick = {
-                            runCatching { uriHandler.openUri(CrashReporter.issueUrl(context, report.summary)) }
-                                .onFailure { scope.launch { snackbar.showSnackbar("这台设备没有可以打开链接的应用") } }
-                        },
-                        modifier = Modifier.tvFocusRing(buttonShape),
-                    ) {
-                        Text("打开 GitHub Issues")
                     }
                     if (onDelete != null) {
                         TextButton(onClick = onDelete, modifier = Modifier.tvFocusRing(buttonShape)) {

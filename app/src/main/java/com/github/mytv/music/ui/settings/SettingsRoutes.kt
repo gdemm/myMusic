@@ -143,21 +143,12 @@ private fun SectionContent(
             onConnectWebDav = { app.navigate(com.github.mytv.music.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
         )
         SettingsSection.Storage -> StorageContent(app, onBack, embedded, onCacheCleared)
-        SettingsSection.About -> {
-            val state by app.model.state.collectAsState()
-            val update by app.model.updateDetails.collectAsState()
-            val progress = app.model.updateState.collectAsState()
-            AboutScreen(
-                state = state,
-                update = update,
-                actions = actions,
-                onBack = onBack,
-                onLicenses = { onOpen(SettingsSection.Licenses) },
-                onPrivacy = { onOpen(SettingsSection.Privacy) },
-                embedded = embedded,
-                progress = { progress.value.progress },
-            )
-        }
+        SettingsSection.About -> AboutScreen(
+            onBack = onBack,
+            onLicenses = { onOpen(SettingsSection.Licenses) },
+            onPrivacy = { onOpen(SettingsSection.Privacy) },
+            embedded = embedded,
+        )
         SettingsSection.Licenses -> LicensesScreen(onBack, embedded)
         SettingsSection.Privacy -> PrivacyScreen(onBack, embedded)
     }
@@ -206,7 +197,6 @@ private fun StorageContent(app: AppNav, onBack: () -> Unit, embedded: Boolean, o
 private fun rememberSettingsOverview(app: AppNav, cacheTick: Int): SettingsOverview {
     val state by app.model.state.collectAsState()
     val sync by app.model.syncState.collectAsState()
-    val update by app.model.updateDetails.collectAsState()
     val equalizer by app.model.equalizerState.collectAsState()
     val downloads by app.model.downloads.collectAsState()
     val downloadsBytes = rememberDownloadBytes(downloads)
@@ -216,8 +206,8 @@ private fun rememberSettingsOverview(app: AppNav, cacheTick: Int): SettingsOverv
     val localMusic = rememberLocalSettingsSummary()
     val karaoke = rememberKaraokeSettingsSummary()
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    return remember(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, karaoke, rtl) {
-        settingsOverview(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, rtl, karaoke)
+    return remember(state, sync, equalizer, cacheBytes, downloadsBytes, localMusic, karaoke, rtl) {
+        settingsOverview(state, sync, equalizer, cacheBytes, downloadsBytes, localMusic, rtl, karaoke)
     }
 }
 

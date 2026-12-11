@@ -97,7 +97,7 @@ internal enum class SettingsSection(
     LocalMusic("settings/local", "本地音乐", "扫描范围、封面歌词匹配与上传", Icons.Filled.AudioFile, IconTone.Secondary),
     InputPanel("settings/input-panel", "手机辅助输入", "文字、音源与常用设置", Icons.Filled.PhoneAndroid, IconTone.Secondary),
     Storage("settings/storage", "存储", "缓存、下载与占用", Icons.Filled.Storage, IconTone.Tertiary),
-    About("settings/about", "关于与更新", "版本、更新、许可与隐私", Icons.Filled.Info, IconTone.Tertiary),
+    About("settings/about", "关于", "版本、许可与隐私", Icons.Filled.Info, IconTone.Tertiary),
     Licenses("settings/licenses", "开源许可", "应用、上游库与第三方依赖", Icons.Filled.Code, IconTone.Tertiary),
     Privacy("settings/privacy", "隐私说明", "哪些数据留在本机，哪些会离开", Icons.Filled.PrivacyTip, IconTone.Tertiary),
     ;

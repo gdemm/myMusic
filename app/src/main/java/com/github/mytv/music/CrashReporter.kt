@@ -6,7 +6,6 @@ import android.util.Log
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.net.URLEncoder
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -78,8 +77,6 @@ object CrashReporter {
         File(directory, NOTIFIED_FILE).delete()
         !File(directory, REPORT_FILE).exists()
     }
-
-    fun issueUrl(context: Context, summary: String = currentSummary(context)): String = CrashReportText.issueUrl(summary)
 
     fun currentSummary(context: Context): String = CrashEnvironment.current(context).summary()
 
@@ -157,8 +154,6 @@ internal data class CrashEnvironment(
 /** 不依赖 Android 运行时、可由 JVM 单测直接覆盖的格式化和脱敏逻辑。 */
 internal object CrashReportText {
     private const val ENVIRONMENT_PREFIX = "Environment: "
-    private const val ISSUE_URL = "https://github.com/mytv-android/myMusic/issues/new"
-    private const val MAX_ISSUE_SUMMARY = 120
 
     private val REDACT_HEADER = Regex(
         """(?i)(\b(?:cookie|set-cookie|authorization|proxy-authorization)\b\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)""",
@@ -214,17 +209,5 @@ internal object CrashReportText {
         ?.removePrefix(ENVIRONMENT_PREFIX)
         ?.takeIf { it.isNotBlank() }
 
-    fun issueUrl(summary: String): String {
-        val shortSummary = oneLine(sanitize(summary)).take(MAX_ISSUE_SUMMARY).ifBlank { "myMusic unknown" }
-        val body = buildString {
-            appendLine("请说明操作步骤、实际结果和能否复现。")
-            appendLine()
-            appendLine("环境：$shortSummary")
-            appendLine()
-            append("如有崩溃报告，请在应用中复制完整报告并粘贴到这里。链接不含堆栈，也不会自动上传；粘贴前请检查个人信息。")
-        }
-        return ISSUE_URL + "?title=" + encode("myMusic 问题反馈") + "&body=" + encode(body)
-    }
 
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 }
