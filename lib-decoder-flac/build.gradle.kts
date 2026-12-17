@@ -24,7 +24,12 @@ android {
                     "-DINSTALL_MANPAGES=OFF",
                     "-DINSTALL_PKGCONFIG_MODULES=OFF",
                     "-DINSTALL_CMAKE_CONFIG_MODULE=OFF",
+                    // fork 压缩：去掉调试符号
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-s -Wl,-z,max-page-size=16384",
                 )
+                cFlags += "-g0"
+                cppFlags += "-g0"
                 targets += "flacJNI"
             }
         }

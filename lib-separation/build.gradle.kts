@@ -14,6 +14,17 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         ndk.abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         consumerProguardFiles("consumer-rules.pro")
+        externalNativeBuild {
+            cmake {
+                // fork 压缩：去掉调试符号
+                arguments += listOf(
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-s -Wl,-z,max-page-size=16384",
+                )
+                cFlags += "-g0"
+                cppFlags += "-g0"
+            }
+        }
     }
 
     externalNativeBuild {

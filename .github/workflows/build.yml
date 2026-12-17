@@ -83,7 +83,7 @@ jobs:
           done
           echo "上一个发布标签: ${prev:-（没有，列出全部提交）}"
           {
-            echo "arm64-v8a 压缩安装包（com.mytv.mymusic，R8 代码/资源压缩），可覆盖旧 fork 版。versionCode ${code}。同步上游 v1.1.171，保留方形封面与删上游链接/应用内更新。"
+            echo "arm64-v8a 压缩安装包（com.mytv.mymusic，R8 代码/资源压缩 + 原生库去调试符号并压缩打包），可覆盖旧 fork 版。versionCode ${code}。"
             echo
             echo "## 更新内容"
             echo

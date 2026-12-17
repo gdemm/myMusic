@@ -15,6 +15,13 @@ android {
         externalNativeBuild {
             cmake {
                 targets += "apeJNI"
+                // fork 压缩：去掉调试符号（默认 RelWithDebInfo 的 .so 有一半是 debug 段）
+                arguments += listOf(
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-s -Wl,-z,max-page-size=16384",
+                )
+                cFlags += "-g0"
+                cppFlags += "-g0"
             }
         }
     }

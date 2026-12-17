@@ -144,7 +144,14 @@ android {
         compose = true
         buildConfig = true
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        // fork 压缩：原生库在 APK 内压缩存储、安装时解压（默认不压缩直接 mmap，
+        // 7MB 多的 .so 原样占包体积）；下载包小约 4-5MB，代价是安装占用略增
+        jniLibs { useLegacyPackaging = true }
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += "/META-INF/**/*.version"
+        resources.excludes += "/META-INF/**/LICENSE.txt"
+    }
 }
 
 // 全量 flavor 只输出通用 APK；分 ABI flavor 只输出四个单 ABI APK。
