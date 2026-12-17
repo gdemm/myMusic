@@ -26,6 +26,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.github.mytv.music.aggregate.AggregationSettings
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.data.local.LocalMusicSettings
 import com.github.mytv.music.data.local.LocalTrackDao
 import com.github.mytv.music.data.local.LocalRefDao
@@ -400,6 +401,8 @@ class SettingsStore(private val context: Context) {
     private val volumeNormalizationKey = booleanPreferencesKey("volume_normalization")
     /** 播放器音量（百分比），独立于系统音量；100 等于不改动。 */
     private val playerVolumeKey = intPreferencesKey("player_volume")
+    /** 播放倍速；1 等于原速，见 [PlaybackSpeed]. */
+    private val playbackSpeedKey = floatPreferencesKey("playback_speed")
     /** 是否申请系统音频焦点（独占播放）；关掉后其它应用出声时继续播放。 */
     private val exclusivePlaybackKey = booleanPreferencesKey("exclusive_playback")
     private val autoPlayLastKey = booleanPreferencesKey("auto_play_last")
@@ -448,7 +451,7 @@ class SettingsStore(private val context: Context) {
     private val hapticStrengthKey = stringPreferencesKey("haptic_strength")
     private val coverShapeKey = stringPreferencesKey("cover_shape")
     private val tvAmbientClockKey = booleanPreferencesKey("tv_ambient_clock")
-    private val tvPlayerLongPressShortcutsKey = booleanPreferencesKey("tv_player_long_press_shortcuts")
+    private val tvPlayerDigitShortcutsKey = booleanPreferencesKey("tv_player_digit_shortcuts")
     private val tvProgressStyleKey = stringPreferencesKey("tv_progress_style")
     private val tvNowPlayingKey = stringPreferencesKey("tv_now_playing")
     private val tabletopTopKey = stringPreferencesKey("tabletop_top")
@@ -552,6 +555,7 @@ class SettingsStore(private val context: Context) {
             reduceMotion = values[reduceMotionKey] ?: false,
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
+            playbackSpeed = PlaybackSpeed.normalize(values[playbackSpeedKey] ?: PlaybackSpeed.DEFAULT),
             exclusivePlayback = values[exclusivePlaybackKey] ?: true,
             autoPlayLast = values[autoPlayLastKey] ?: false,
             audioOutputMode = values[audioOutputModeKey].toAudioOutputMode(),
@@ -574,11 +578,11 @@ class SettingsStore(private val context: Context) {
             hapticStrength = values[hapticStrengthKey].toHapticStrength(),
             coverShape = values[coverShapeKey].toCoverShapeChoice(),
             tvAmbientClock = values[tvAmbientClockKey] ?: true,
-            tvPlayerLongPressShortcuts = values[tvPlayerLongPressShortcutsKey] ?: true,
+            tvPlayerDigitShortcuts = values[tvPlayerDigitShortcutsKey] ?: true,
             tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
             tvNowPlaying = values[tvNowPlayingKey].toTvNowPlaying(),
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
-            keepScreenOn = values[keepScreenOnKey] ?: false,
+            keepScreenOn = values[keepScreenOnKey] ?: true,
             tvBackgroundPlay = values[tvBackgroundPlayKey] ?: false,
             rhythmOffsetMs = (values[rhythmOffsetKey] ?: 0).coerceIn(-RHYTHM_OFFSET_MAX_MS, RHYTHM_OFFSET_MAX_MS),
             rhythmDebug = values[rhythmDebugKey] ?: false,
@@ -670,6 +674,8 @@ class SettingsStore(private val context: Context) {
     suspend fun volumeNormalization(value: Boolean) = context.dataStore.edit { it[volumeNormalizationKey] = value }
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
+    suspend fun playbackSpeed(value: Float) =
+        context.dataStore.edit { it[playbackSpeedKey] = PlaybackSpeed.normalize(value) }
     suspend fun exclusivePlayback(value: Boolean) = context.dataStore.edit { it[exclusivePlaybackKey] = value }
     suspend fun autoPlayLast(value: Boolean) = context.dataStore.edit { it[autoPlayLastKey] = value }
     suspend fun audioOutputMode(value: AudioOutputMode) =
@@ -712,7 +718,7 @@ class SettingsStore(private val context: Context) {
     suspend fun hapticStrength(value: HapticStrength) = context.dataStore.edit { it[hapticStrengthKey] = value.name }
     suspend fun coverShape(value: CoverShapeChoice) = context.dataStore.edit { it[coverShapeKey] = value.name }
     suspend fun tvAmbientClock(value: Boolean) = context.dataStore.edit { it[tvAmbientClockKey] = value }
-    suspend fun tvPlayerLongPressShortcuts(value: Boolean) = context.dataStore.edit { it[tvPlayerLongPressShortcutsKey] = value }
+    suspend fun tvPlayerDigitShortcuts(value: Boolean) = context.dataStore.edit { it[tvPlayerDigitShortcutsKey] = value }
     suspend fun tvProgressStyle(value: TvProgressStyle) = context.dataStore.edit { it[tvProgressStyleKey] = value.name }
     suspend fun tvNowPlaying(value: TvNowPlaying) = context.dataStore.edit { it[tvNowPlayingKey] = value.name }
     suspend fun tabletopTop(value: TabletopTop) = context.dataStore.edit { it[tabletopTopKey] = value.name }
@@ -1395,6 +1401,10 @@ data class AppSettings(
      */
     val playerVolume: Int = 100,
     /**
+     * 播放倍速：0.5–2 之间的常用档位，1 是原速。只伸缩时间轴，音高不动，伴唱的升降调照旧。
+     */
+    val playbackSpeed: Float = PlaybackSpeed.DEFAULT,
+    /**
      * 独占播放：申请系统音频焦点。开启时遵循系统的焦点规则——别的应用抢焦点（游戏、短视频）
      * 会暂停本应用；关掉后不申请焦点，其它应用出声时继续播放，可能两边同时出声。
      */
@@ -1433,17 +1443,17 @@ data class AppSettings(
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     /** 电视环境模式右上角是否显示时钟。 */
     val tvAmbientClock: Boolean = true,
-    /** 电视播放页长按方向键打开队列、音质、评论、音源；默认开。 */
-    val tvPlayerLongPressShortcuts: Boolean = true,
+    /** 电视播放页数字键 1–4 打开队列、音质、评论、音源右侧面板；默认开。 */
+    val tvPlayerDigitShortcuts: Boolean = true,
     val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
     val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
     /** 折叠屏桌面姿态播放页的上半屏：默认歌词。 */
     val tabletopTop: TabletopTop = TabletopTop.Lyrics,
     /**
      * 电视播放时给窗口挂 FLAG_KEEP_SCREEN_ON：屏幕不超时，系统屏保就不会启动。
-     * 默认关：屏幕会一直亮着，OLED 有烧屏风险；息屏听歌、离开应用都不受影响。
+     * 默认开：电视上放歌屏幕不该自己熄。OLED 有烧屏顾虑的可关掉；息屏听歌、离开应用都不受影响。
      */
-    val keepScreenOn: Boolean = false,
+    val keepScreenOn: Boolean = true,
     /**
      * 电视上离开应用后继续播放（后台播放）。默认关：按 Home、切到别的应用、退出应用都会暂停，
      * 和手机、平板相反——那边一直是后台播放。

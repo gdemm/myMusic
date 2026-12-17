@@ -216,6 +216,7 @@ import com.github.mytv.music.playback.resolveBluetoothLyricsMetadata
 import com.github.mytv.music.playback.NotificationLyricsMetadata
 import com.github.mytv.music.playback.resolveNotificationLyricsMetadata
 import com.github.mytv.music.playback.PlaybackService
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.PlaybackOrigin
 import com.github.mytv.music.playback.PrefetchRevision
 import com.github.mytv.music.playback.SavedCursor
@@ -364,12 +365,12 @@ data class MusicUiState(
     val rhythmIntensity: RhythmIntensity = RhythmIntensity.Standard,
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     val tvAmbientClock: Boolean = true,
-    /** 电视播放页长按方向键打开队列、音质、评论、音源；默认开。 */
-    val tvPlayerLongPressShortcuts: Boolean = true,
+    /** 电视播放页数字键 1–4 打开队列、音质、评论、音源右侧面板；默认开。 */
+    val tvPlayerDigitShortcuts: Boolean = true,
     val tabletopTop: TabletopTop = TabletopTop.Lyrics,
     val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
     val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
-    /** 电视播放时保持屏幕常亮，阻止系统屏保；默认关，见 AppSettings.keepScreenOn。 */
+    /** 电视播放时保持屏幕常亮，阻止系统屏保；默认开，见 AppSettings.keepScreenOn。 */
     val keepScreenOn: Boolean = false,
     /** 电视上离开应用后继续播放（后台播放）；默认关，见 AppSettings.tvBackgroundPlay。 */
     val tvBackgroundPlay: Boolean = false,
@@ -411,6 +412,8 @@ data class MusicUiState(
     val volumeNormalization: Boolean = false,
     /** 播放器音量（0..100），独立于系统音量；100 等于不改动，见 [setPlayerVolume]。 */
     val playerVolume: Int = 100,
+    /** 播放倍速（0.5–2，1 是原速），见 [setPlaybackSpeed]。 */
+    val playbackSpeed: Float = PlaybackSpeed.DEFAULT,
     /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
     val exclusivePlayback: Boolean = true,
     /** 打开 App 时自动接着放上次的位置，见 [AppSettings.autoPlayLast]。 */
@@ -905,7 +908,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             rhythmIntensity = settings.rhythmIntensity,
             coverShape = settings.coverShape,
             tvAmbientClock = settings.tvAmbientClock,
-            tvPlayerLongPressShortcuts = settings.tvPlayerLongPressShortcuts,
+            tvPlayerDigitShortcuts = settings.tvPlayerDigitShortcuts,
             tabletopTop = settings.tabletopTop,
             tvProgressStyle = settings.tvProgressStyle,
             tvNowPlaying = settings.tvNowPlaying,
@@ -938,6 +941,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
+            playbackSpeed = settings.playbackSpeed,
             exclusivePlayback = settings.exclusivePlayback,
             autoPlayLast = settings.autoPlayLast,
             audioOutputMode = settings.audioOutputMode,
@@ -9113,6 +9117,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPlayerVolume(value: Int) =
         viewModelScope.launch { app.settings.playerVolume(value) }
+    /**
+     * 播放倍速：写进 DataStore 后由播放服务的收集任务写回播放器，改完马上生效，切歌后保持。
+     */
+    fun setPlaybackSpeed(value: Float) =
+        viewModelScope.launch { app.settings.playbackSpeed(value) }
     fun setExclusivePlayback(value: Boolean) =
         viewModelScope.launch { app.settings.exclusivePlayback(value) }
     fun setAutoPlayLast(value: Boolean) =
@@ -9302,7 +9311,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setRhythmIntensity(value: RhythmIntensity) = viewModelScope.launch { app.settings.rhythmIntensity(value) }
     fun setCoverShape(value: CoverShapeChoice) = viewModelScope.launch { app.settings.coverShape(value) }
     fun setTvAmbientClock(value: Boolean) = viewModelScope.launch { app.settings.tvAmbientClock(value) }
-    fun setTvPlayerLongPressShortcuts(value: Boolean) = viewModelScope.launch { app.settings.tvPlayerLongPressShortcuts(value) }
+    fun setTvPlayerDigitShortcuts(value: Boolean) = viewModelScope.launch { app.settings.tvPlayerDigitShortcuts(value) }
     fun setTabletopTop(value: TabletopTop) = viewModelScope.launch { app.settings.tabletopTop(value) }
     fun setTvProgressStyle(value: TvProgressStyle) = viewModelScope.launch { app.settings.tvProgressStyle(value) }
     fun setTvNowPlaying(value: TvNowPlaying) = viewModelScope.launch { app.settings.tvNowPlaying(value) }
