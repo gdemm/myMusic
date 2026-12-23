@@ -214,7 +214,7 @@ class PanelSettingsCatalogTest {
         val json = panelSettingsCatalog(state()).toJson(state())
         val sections = json["sections"]!!.jsonArray.map { it.jsonObject["title"]!!.jsonPrimitive.content }
         assertEquals(
-            listOf("外观", "播放页", "播放与换源", "播放上报", "均衡器", "K 歌", "音乐源", "搜索与浏览", "音乐库同步", "本地音乐", "存储", "关于与更新"),
+            listOf("外观", "播放页", "播放与换源", "播放上报", "均衡器", "K 歌", "音乐源", "搜索与浏览", "音乐库同步", "本地音乐", "存储"),
             sections,
         )
         val sources = json["sections"]!!.jsonArray.map { it.jsonObject }.first { it["title"]!!.jsonPrimitive.content == "音乐源" }
