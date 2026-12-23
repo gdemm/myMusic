@@ -121,6 +121,8 @@ import com.github.mytv.music.data.DOWNLOAD_FAILED
 import com.github.mytv.music.data.DownloadRecord
 import com.github.mytv.music.data.ListenTaskState
 import com.github.mytv.music.data.LibraryPlaylistSort
+import com.github.mytv.music.data.native.KugouWelfare
+import com.github.mytv.music.data.native.SodaProvider
 import com.github.mytv.music.ui.KugouWelfareUi
 import com.github.mytv.music.ui.SodaWelfareUi
 import com.github.mytv.music.data.ProviderInfo
@@ -156,6 +158,7 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.Skeleton
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.tvCardFocus
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.relativeTime
@@ -164,6 +167,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import com.github.mytv.music.ui.local.LocalMusicEntryRow
+import com.github.mytv.music.ui.local.rememberCloudEntryShort
+import com.github.mytv.music.ui.local.rememberCloudEntrySummary
 import com.github.mytv.music.ui.local.rememberLocalEntrySummary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -183,6 +188,7 @@ class LibraryNav(
     val openWelfare: () -> Unit,
     val openKugouWelfare: () -> Unit = {},
     val openLocalMusic: () -> Unit = {},
+    val openCloudMusic: () -> Unit = {},
     val openKaraokeTakes: () -> Unit = {},
     val openStats: () -> Unit = {},
 )
@@ -229,6 +235,8 @@ fun LibraryScreen(
     statsBrief: StatsBrief = StatsBrief(),
 ) {
     val window = LocalAppWindow.current
+    val sodaLoggedIn = state.cookies[SodaProvider.SODA_PROVIDER_ID].orEmpty().isNotBlank()
+    val kugouLoggedIn = state.cookies[KugouWelfare.KUGOU_PROVIDER_ID].orEmpty().isNotBlank()
     var createOpen by remember { mutableStateOf(false) }
     var linkOpen by remember { mutableStateOf(false) }
     var playlistSource by rememberSaveable { mutableStateOf<String?>(null) }
@@ -257,9 +265,9 @@ fun LibraryScreen(
     }
 
     when {
-        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, actions, nav, menu, statsBrief)
-        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, detailPane, state.providers, statsBrief)
-        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, state.providers, statsBrief)
+        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, statsBrief)
+        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, detailPane, state.providers, statsBrief)
+        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, state.providers, statsBrief)
     }
 
     if (createOpen) {
@@ -296,6 +304,8 @@ private fun PhoneLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -338,11 +348,12 @@ private fun PhoneLibrary(
                         { actions.playSavedSongs(list) }
                     },
                     onHistory = nav.openHistory,
+                    onCloudMusic = nav.openCloudMusic,
                     onDownloads = nav.openDownloads,
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
+            libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
             item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
             playlistSourcesHeader(playlists, providers)
             playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
@@ -400,6 +411,7 @@ private fun PlaylistSortControls(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -408,7 +420,7 @@ private fun PlaylistSortControls(
         Box {
             TextButton(
                 onClick = { expanded = true },
-                modifier = Modifier.tvFocusRing(RoundedCornerShape(50)),
+                modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(RoundedCornerShape(50)),
             ) {
                 Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -418,6 +430,7 @@ private fun PlaylistSortControls(
             AppDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
+                restoreFocus = triggerFocus,
                 shape = RoundedCornerShape(20.dp),
             ) {
                 LibraryPlaylistSort.entries.forEach { sort ->
@@ -505,6 +518,8 @@ private fun LazyListScope.syncAlertItem(sync: SyncUiState, nav: LibraryNav) {
 private fun LazyListScope.libraryEntryItems(
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     listen: ListenTaskState,
     sync: SyncUiState,
     nav: LibraryNav,
@@ -528,7 +543,7 @@ private fun LazyListScope.libraryEntryItems(
             modifier = Modifier.padding(top = 12.dp),
         )
     }
-    // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；两个会员入口另成一组
+    // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；已登录平台的会员入口另成一组
     val localCount = if (karaokeTakes > 0) 2 else 1
     item(key = "localMusic", contentType = "card") {
         LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = localCount, modifier = Modifier.padding(top = 12.dp))
@@ -546,11 +561,22 @@ private fun LazyListScope.libraryEntryItems(
             )
         }
     }
-    item(key = "welfare", contentType = "card") {
-        WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = 2, modifier = Modifier.padding(top = 12.dp))
+    val welfareCount = listOf(sodaLoggedIn, kugouLoggedIn).count { it }
+    if (sodaLoggedIn) {
+        item(key = "welfare", contentType = "card") {
+            WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = welfareCount, modifier = Modifier.padding(top = 12.dp))
+        }
     }
-    item(key = "kugouWelfare", contentType = "card") {
-        KugouWelfareEntryCard(kugou, nav.openKugouWelfare, index = 1, count = 2, modifier = Modifier)
+    if (kugouLoggedIn) {
+        item(key = "kugouWelfare", contentType = "card") {
+            KugouWelfareEntryCard(
+                kugou,
+                nav.openKugouWelfare,
+                index = if (sodaLoggedIn) 1 else 0,
+                count = welfareCount,
+                modifier = if (sodaLoggedIn) Modifier else Modifier.padding(top = 12.dp),
+            )
+        }
     }
     // 没连接同步：仍在会员入口后面、歌单前面
     if (sync.account == null && !syncNeedsAttention(sync)) {
@@ -633,6 +659,8 @@ private fun TabletLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -690,6 +718,7 @@ private fun TabletLibrary(
                                 onFavorites = nav.openFavorites,
                                 onPlayFavorites = onPlayFavorites,
                                 onHistory = nav.openHistory,
+                                onCloudMusic = nav.openCloudMusic,
                                 onDownloads = nav.openDownloads,
                             )
                         } else {
@@ -698,6 +727,7 @@ private fun TabletLibrary(
                                 onFavorites = nav.openFavorites,
                                 onPlayFavorites = onPlayFavorites,
                                 onHistory = nav.openHistory,
+                                onCloudMusic = nav.openCloudMusic,
                                 onDownloads = nav.openDownloads,
                                 tileHeight = 84.dp,
                                 compact = true,
@@ -705,7 +735,7 @@ private fun TabletLibrary(
                         }
                     }
                 }
-                libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
+                libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
                 item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
                 playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
@@ -755,6 +785,8 @@ private fun TvLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -785,7 +817,7 @@ private fun TvLibrary(
                 // 磁贴加起来比屏宽：不横向滚动的话 Row 把后面几块压成一条缝，方向键也走不过去。
                 // 横向滚动后焦点移到哪块，哪块自己滚进来。
                 // 喜欢、最近播放、下载、本地音乐在前：宽 220 + 170 + 170 + 190，加间距和左边距 48 正好一屏（960dp 的电视去掉导航 872dp）；
-                // 两个会员往右走才看得到，颜色也压低一级
+                // 已登录平台的会员往右走才看得到，颜色也压低一级
                 Row(
                     Modifier
                         .horizontalScroll(rememberScrollState())
@@ -815,6 +847,15 @@ private fun TvLibrary(
                     ) {
                         Text("最近播放", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(stats.historyLabel, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    TvTile(
+                        modifier = Modifier.width(170.dp),
+                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        content = MaterialTheme.colorScheme.onSurface,
+                        onClick = nav.openCloudMusic,
+                    ) {
+                        Text("云端音乐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(rememberCloudEntrySummary(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     }
                     TvTile(
                         modifier = Modifier.width(170.dp),
@@ -858,23 +899,27 @@ private fun TvLibrary(
                             Text("$karaokeTakes 条", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    TvTile(
-                        modifier = Modifier.width(220.dp),
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurface,
-                        onClick = nav.openWelfare,
-                    ) {
-                        Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
+                    if (sodaLoggedIn) {
+                        TvTile(
+                            modifier = Modifier.width(220.dp),
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            content = MaterialTheme.colorScheme.onSurface,
+                            onClick = nav.openWelfare,
+                        ) {
+                            Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
-                    TvTile(
-                        modifier = Modifier.width(240.dp),
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurface,
-                        onClick = nav.openKugouWelfare,
-                    ) {
-                        Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
+                    if (kugouLoggedIn) {
+                        TvTile(
+                            modifier = Modifier.width(240.dp),
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            content = MaterialTheme.colorScheme.onSurface,
+                            onClick = nav.openKugouWelfare,
+                        ) {
+                            Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
@@ -1148,60 +1193,19 @@ private fun LibraryBento(
     onFavorites: () -> Unit,
     onPlayFavorites: (() -> Unit)?,
     onHistory: () -> Unit,
+    onCloudMusic: () -> Unit,
     onDownloads: () -> Unit,
     tileHeight: Dp,
     compact: Boolean = false,
 ) {
-    // 喜欢占左侧两行，最近和下载叠在右侧；高度用 heightIn，字号放大时磁贴跟着长高
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val shape = RoundedCornerShape(28.dp)
-        Surface(
-            onClick = onFavorites,
-            modifier = Modifier
-                .weight(1.2f)
-                .fillMaxHeight()
-                .heightIn(min = tileHeight * 2 + 8.dp)
-                .tvFocusRing(shape),
-            shape = shape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    // 顶行并排最近播放和云端音乐；下面一行喜欢占左边，下载在右边。
+    // 高度用 heightIn，字号放大时磁贴跟着长高
+    val shape = RoundedCornerShape(28.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    HeartBadge(if (compact) 44.dp else 56.dp)
-                    // 大数字和“首喜欢的歌”分开读会变成“0，首喜欢的歌”
-                    Column(
-                        Modifier
-                            .padding(end = if (onPlayFavorites != null) 44.dp else 0.dp)
-                            .clearAndSetSemantics { contentDescription = "喜欢的歌，${stats.favorites} 首" },
-                    ) {
-                        Text(
-                            stats.favorites.toString(),
-                            style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text("首喜欢的歌", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (onPlayFavorites != null) {
-                    FilledIconButton(
-                        onClick = onPlayFavorites,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).tvFocusRing(CircleShape),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) { Icon(Icons.Filled.PlayArrow, "播放喜欢的歌") }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallTile(
                 title = if (compact) "最近" else "最近播放",
                 detail = stats.historyLabel,
@@ -1211,12 +1215,68 @@ private fun LibraryBento(
                 modifier = Modifier.weight(1f).heightIn(min = tileHeight),
             )
             SmallTile(
+                title = if (compact) "云端" else "云端音乐",
+                detail = rememberCloudEntrySummary(),
+                container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                content = MaterialTheme.colorScheme.onSurface,
+                onClick = onCloudMusic,
+                modifier = Modifier.weight(1f).heightIn(min = tileHeight),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                onClick = onFavorites,
+                modifier = Modifier
+                    .weight(1.2f)
+                    .fillMaxHeight()
+                    .heightIn(min = tileHeight)
+                    .tvFocusRing(shape),
+                shape = shape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Box {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        HeartBadge(if (compact) 44.dp else 56.dp)
+                        // 大数字和“首喜欢的歌”分开读会变成“0，首喜欢的歌”
+                        Column(
+                            Modifier
+                                .padding(end = if (onPlayFavorites != null) 44.dp else 0.dp)
+                                .clearAndSetSemantics { contentDescription = "喜欢的歌，${stats.favorites} 首" },
+                        ) {
+                            Text(
+                                stats.favorites.toString(),
+                                style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text("首喜欢的歌", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (onPlayFavorites != null) {
+                        FilledIconButton(
+                            onClick = onPlayFavorites,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).tvFocusRing(CircleShape),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) { Icon(Icons.Filled.PlayArrow, "播放喜欢的歌") }
+                    }
+                }
+            }
+            SmallTile(
                 title = "下载",
                 detail = stats.downloadLabel,
                 container = MaterialTheme.colorScheme.secondaryContainer,
                 content = MaterialTheme.colorScheme.onSecondaryContainer,
                 onClick = onDownloads,
-                modifier = Modifier.weight(1f).heightIn(min = tileHeight),
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = tileHeight),
             )
         }
     }
@@ -1240,12 +1300,12 @@ private fun SmallTile(title: String, detail: String, container: Color, content: 
     }
 }
 
-/** 列表比这窄时，顶上的三张卡片改成一行三张小卡（[LibraryBentoRow]）。平板平常的列表内容宽 340dp，不会触发。 */
+/** 列表比这窄时，顶上的卡片改成一行小卡（[LibraryBentoRow]）。平板平常的列表内容宽 340dp，不会触发。 */
 internal val LibraryBentoRowWidth = 300.dp
 
 /**
- * 窄列表（书本姿态下收到折痕为止的左页）的一行三张小卡：喜欢、最近、下载。
- * 小卡放不下长文案，最近和下载只写首数，占用空间留给下载页。
+ * 窄列表（书本姿态下收到折痕为止的左页）的一行四张小卡：喜欢、最近、云端、下载。
+ * 小卡放不下长文案，最近、云端和下载只写数量。
  */
 @Composable
 private fun LibraryBentoRow(
@@ -1253,6 +1313,7 @@ private fun LibraryBentoRow(
     onFavorites: () -> Unit,
     onPlayFavorites: (() -> Unit)?,
     onHistory: () -> Unit,
+    onCloudMusic: () -> Unit,
     onDownloads: () -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
@@ -1302,6 +1363,14 @@ private fun LibraryBentoRow(
             container = MaterialTheme.colorScheme.tertiaryContainer,
             content = MaterialTheme.colorScheme.onTertiaryContainer,
             onClick = onHistory,
+            shape = shape,
+        )
+        MiniTile(
+            title = "云端",
+            detail = rememberCloudEntryShort(),
+            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+            content = MaterialTheme.colorScheme.onSurface,
+            onClick = onCloudMusic,
             shape = shape,
         )
         MiniTile(
@@ -1472,6 +1541,7 @@ internal fun CountTag(text: String) {
 @Composable
 private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     SplitButton(
         modifier = modifier,
         leadingButton = {
@@ -1486,14 +1556,14 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
                 SplitButtonDefaults.TrailingButton(
                     checked = expanded,
                     onCheckedChange = { expanded = it },
-                    modifier = Modifier.tvFocusRing().semantics {
+                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing().semantics {
                         contentDescription = "更多新建方式"
                         stateDescription = if (expanded) "已展开" else "已收起"
                     },
                 ) {
                     Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(SplitButtonDefaults.TrailingIconSize))
                 }
-                AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(20.dp)) {
+                AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
                     DropdownMenuItem(
                         text = { Text("导入歌单链接") },
                         leadingIcon = { Icon(Icons.Filled.Link, null) },
@@ -1545,7 +1615,7 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
                     supportingText = if (value.isNotBlank() && !valid) ({ Text("没有识别到平台链接") }) else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { submit() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
                 )
             }
         },

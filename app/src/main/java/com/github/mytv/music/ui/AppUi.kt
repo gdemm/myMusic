@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import com.github.mytv.music.ui.components.PlaylistGroupTabs
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.CountTag
 import com.github.mytv.music.ui.library.libraryPlaylistGroups
@@ -155,8 +156,9 @@ class MusicActions(private val model: MusicViewModel) {
     fun refreshListeningModes() = model.refreshListeningModes()
     fun retryListenSource(providerId: String) = model.retryListenSource(providerId)
     fun startAggregateListen() = model.startAggregateListen()
-    fun setAggregateListenSelection(selection: Map<String, String>) = model.setAggregateListenSelection(selection)
-    fun setAggregateListenWeight(providerId: String, weight: Int) = model.setAggregateListenWeight(providerId, weight)
+    fun setAggregateListenSelection(selection: Map<String, List<String>>) = model.setAggregateListenSelection(selection)
+    fun setAggregateListenWeight(providerId: String, modeId: String, weight: Int) =
+        model.setAggregateListenWeight(providerId, modeId, weight)
     fun refreshAggregateListen() = model.refreshAggregateListen()
     fun retryAggregateListen() = model.retryAggregateListen()
     fun playListeningMode(mode: com.github.mytv.music.data.ListeningMode) = model.playListeningMode(mode)
@@ -238,6 +240,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun consumePlaybackLocate() = model.consumePlaybackLocate()
     fun playQueueIndex(index: Int) = model.playQueueIndex(index)
     fun moveQueueItemNext(index: Int, songKey: String) = model.moveQueueItemNext(index, songKey)
+    /** 手机点歌的上移 / 下移：同 Player.moveMediaItem，挪不成返回 false。 */
+    fun moveQueueItem(from: Int, to: Int, songKey: String): Boolean = model.moveQueueItem(from, to, songKey)
     fun playSongNext(song: Song) = model.playSongNext(song)
     fun playSongsNext(songs: List<Song>) = model.playSongsNext(songs)
     fun singNow(song: Song) = model.singNow(song)
@@ -268,6 +272,7 @@ class MusicActions(private val model: MusicViewModel) {
         playlist: Playlist?,
         cookie: String,
     ) = model.saveFavoriteSync(providerId, mode, playlist, cookie)
+    internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
     fun download(song: Song) = model.download(song)
     fun saveCover(song: Song) = model.saveCover(song)
     /** 多选批量：把选中歌曲的封面都存进相册。 */
@@ -371,6 +376,12 @@ class MusicActions(private val model: MusicViewModel) {
     fun setCoverShape(value: com.github.mytv.music.data.CoverShapeChoice) = model.setCoverShape(value)
     fun setTvAmbientClock(value: Boolean) = model.setTvAmbientClock(value)
     fun setTvPlayerDigitShortcuts(value: Boolean) = model.setTvPlayerDigitShortcuts(value)
+    fun setRemoteShortcut(keyCode: Int, longPress: Boolean, action: com.github.mytv.music.data.RemoteShortcutAction) =
+        model.setRemoteShortcut(keyCode, longPress, action)
+    fun removeRemoteShortcut(keyCode: Int, longPress: Boolean) = model.removeRemoteShortcut(keyCode, longPress)
+    fun setTabHidden(route: String, hidden: Boolean) = model.setTabHidden(route, hidden)
+    fun setTvDockPrefs(transform: (com.github.mytv.music.data.TvDockPrefs) -> com.github.mytv.music.data.TvDockPrefs) =
+        model.setTvDockPrefs(transform)
     fun setTabletopTop(value: com.github.mytv.music.data.TabletopTop) = model.setTabletopTop(value)
     fun setTvProgressStyle(value: com.github.mytv.music.data.TvProgressStyle) = model.setTvProgressStyle(value)
     fun setTvNowPlaying(value: com.github.mytv.music.data.TvNowPlaying) = model.setTvNowPlaying(value)
@@ -569,6 +580,8 @@ fun MusicChip(
     text: String,
     selected: Boolean = false,
     description: String? = null,
+    // 多选用的地方传 Checkbox，其余默认读成单选。
+    role: androidx.compose.ui.semantics.Role = androidx.compose.ui.semantics.Role.RadioButton,
     onClick: () -> Unit,
 ) {
     androidx.compose.material3.FilterChip(
@@ -576,8 +589,8 @@ fun MusicChip(
         onClick = onClick,
         // 同名选项分属不同组时（浏览页 / 播放页风格），用 description 说明是哪一组
         label = { Text(text, if (description != null) Modifier.semantics { contentDescription = description } else Modifier, maxLines = 1) },
-        // 用到的地方都是单选（平台、分类、预设），FilterChip 默认读成“复选框”
-        modifier = Modifier.tvFocusRing(RoundedCornerShape(16.dp)).semantics { role = androidx.compose.ui.semantics.Role.RadioButton },
+        // 多选时读成“复选框”，单选读成“单选按钮”，看 [role]。
+        modifier = Modifier.tvFocusRing(RoundedCornerShape(16.dp)).semantics { this.role = role },
         leadingIcon = if (selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
         shape = RoundedCornerShape(if (selected) 16.dp else 8.dp),
     )
@@ -732,7 +745,7 @@ fun InputDialog(
                 { value = it },
                 label = { Text(label) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
             )
         },
         confirmButton = {
@@ -1174,7 +1187,7 @@ fun PlaylistPickerSheet(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    Modifier.fillMaxWidth().focusRequester(focusField).tvFocusRing(RoundedCornerShape(4.dp)),
+                    Modifier.fillMaxWidth().focusRequester(focusField).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
                     singleLine = true,
                     placeholder = { Text("歌单名称") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

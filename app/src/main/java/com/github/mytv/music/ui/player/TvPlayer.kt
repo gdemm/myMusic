@@ -14,6 +14,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -80,6 +81,8 @@ import androidx.compose.ui.util.lerp
 import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.CrossfadeAnimation
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.TvDockAction
+import com.github.mytv.music.data.TvTransportAlign
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
@@ -143,6 +146,7 @@ internal fun TvPlayer(
     nowPlaying: TvNowPlaying,
     seekHint: SeekHint,
     dockItems: List<TvDockItem>,
+    dockTransport: TvTransportAlign = TvTransportAlign.Start,
     onOpenSource: () -> Unit,
     playlistSheetOpen: Boolean,
     overlayOpen: Boolean,
@@ -177,7 +181,7 @@ internal fun TvPlayer(
 
     // 位置和大小走慢速空间弹簧，淡入淡出走默认效果弹簧；减少动画时位置直接到位，只保留淡入淡出
     val progress = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.slowSpatialSpec(), label = "tvStage")
-    val fade = animateFloatAsState(if (ambient) 1f else 0f, motion.defaultEffectsSpec(), label = "tvFade")
+    val fade = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.defaultEffectsSpec(), label = "tvFade")
     val chromeAlpha = remember(fade) { { 1f - fade.value } }
     // 选了经典以外的歌词动画：环境模式整屏给舞台，歌词栏跟控制条一起淡出，完全进入后歌词栏不再组合。
     // 封面和歌名：模式要封面一栏（经典、Rush、AMLL）时飞到那一栏，否则一起淡出，左上换成「正在播放」胶囊；
@@ -196,9 +200,9 @@ internal fun TvPlayer(
     val waveScale = remember(pulse) { { pulseWaveScale(pulse) } }
     val waveBpm = remember(pulse) { { pulseWaveBpm(pulse) } }
     // 面板盖住右边时时钟跟着左移，不被面板挡住；经典模式环境里歌名还在上面，左移会压到歌名，留在面板下面
-    val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, motion.defaultSpatialSpec(), label = "tvClockEnd")
+    val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, if (reduceMotion) snap() else motion.defaultSpatialSpec(), label = "tvClockEnd")
     // 动画面板盖住右边时封面一栏连同文字区一起往左收（和舞台让开面板同一条弹簧），不然歌词被挤成一列
-    val panelEnd = animateDpAsState(stage.coverEnd, motion.defaultSpatialSpec(), label = "tvPanelEnd")
+    val panelEnd = animateDpAsState(stage.coverEnd, if (reduceMotion) snap() else motion.defaultSpatialSpec(), label = "tvPanelEnd")
     val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd) {
         TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd)
     }
@@ -266,6 +270,7 @@ internal fun TvPlayer(
                         addFocus = addFocus,
                         sparkFocus = sparkFocus,
                         items = dockItems,
+                        transport = dockTransport,
                         waveScale = waveScale,
                         waveBpm = waveBpm,
                         alpha = chromeAlpha,
@@ -454,7 +459,7 @@ private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () 
     }
 }
 
-/** 电视控制条右侧的一个圆形按钮；列表顺序就是从月亮起从左到右的编号顺序。 */
+/** 电视控制条上的一个圆形按钮；列表顺序就是设置里排的、从左到右的编号顺序。 */
 internal data class TvDockItem(
     val icon: ImageVector,
     val label: String,
@@ -462,12 +467,13 @@ internal data class TvDockItem(
     val on: Boolean = false,
     val state: String? = null,
     val focus: TvDockFocus = TvDockFocus.None,
+    val action: TvDockAction,
 )
 
 internal enum class TvDockFocus { None, AddToPlaylist, Animation }
 
 /**
- * 浮动控制条：surfaceContainerHighest 90%、38dp 圆角。上行按钮组和四个圆形按钮，下行进度条和时间。
+ * 浮动控制条：surfaceContainerHighest 90%、38dp 圆角。上行传输键和可选动作按钮，下行进度条和时间。
  * 环境模式下只是淡出（[alpha]），不移出组合：焦点占位和唤醒逻辑依赖播放键一直在。
  */
 @Composable
@@ -483,6 +489,7 @@ private fun TvDock(
     addFocus: FocusRequester,
     sparkFocus: FocusRequester,
     items: List<TvDockItem>,
+    transport: TvTransportAlign,
     waveScale: () -> Float,
     waveBpm: () -> Float,
     alpha: () -> Float,
@@ -496,42 +503,68 @@ private fun TvDock(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .focusRequester(rowFocus)
-                .focusProperties {
-                    // 从进度条按上键回到刚才离开的那个按钮，而不是按几何位置挑一个；
-                    // 程序请求（初始焦点、唤醒回到播放键）方向是 Enter，不改道
-                    onEnter = { if (requestedFocusDirection != FocusDirection.Enter) rowFocus.restoreFocusedChild() }
-                    onExit = { rowFocus.saveFocusedChild() }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val metrics = tvDockMetrics(maxWidth, items.size, transport)
+            val transportKeys: @Composable () -> Unit = {
+                TransportButtonGroup(
+                    playing = playing,
+                    onPrevious = { actions.transport("previous") },
+                    onPlayPause = { actions.transport("play") },
+                    onNext = { actions.transport("next") },
+                    size = TransportGroupSize.Tv,
+                    playFocusRequester = playFocus,
+                )
+            }
+            val buttons: @Composable (List<TvDockItem>) -> Unit = { group ->
+                Row(horizontalArrangement = Arrangement.spacedBy(metrics.spacing)) {
+                    for (item in group) {
+                        DockAction(
+                            item.icon,
+                            item.label,
+                            item.onClick,
+                            item.on,
+                            state = item.state,
+                            size = metrics.button,
+                            modifier = when (item.focus) {
+                                TvDockFocus.AddToPlaylist -> Modifier.focusRequester(addFocus)
+                                TvDockFocus.Animation -> Modifier.focusRequester(sparkFocus)
+                                TvDockFocus.None -> Modifier
+                            },
+                        )
+                    }
                 }
-                .focusGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TransportButtonGroup(
-                playing = playing,
-                onPrevious = { actions.transport("previous") },
-                onPlayPause = { actions.transport("play") },
-                onNext = { actions.transport("next") },
-                size = TransportGroupSize.Tv,
-                playFocusRequester = playFocus,
-            )
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (item in items) {
-                    DockAction(
-                        item.icon,
-                        item.label,
-                        item.onClick,
-                        item.on,
-                        state = item.state,
-                        modifier = when (item.focus) {
-                            TvDockFocus.AddToPlaylist -> Modifier.focusRequester(addFocus)
-                            TvDockFocus.Animation -> Modifier.focusRequester(sparkFocus)
-                            TvDockFocus.None -> Modifier
-                        },
-                    )
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .focusRequester(rowFocus)
+                    .focusProperties {
+                        // 从进度条按上键回到刚才离开的那个按钮，而不是按几何位置挑一个；
+                        // 程序请求（初始焦点、唤醒回到播放键）方向是 Enter，不改道
+                        onEnter = { if (requestedFocusDirection != FocusDirection.Enter) rowFocus.restoreFocusedChild() }
+                        onExit = { rowFocus.saveFocusedChild() }
+                    }
+                    .focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 按钮的先后（数字快捷键编号）始终是从左到右：居中时前一半在左、后一半在右
+                when (transport) {
+                    TvTransportAlign.Start -> {
+                        transportKeys()
+                        Spacer(Modifier.weight(1f))
+                        buttons(items)
+                    }
+                    TvTransportAlign.End -> {
+                        buttons(items)
+                        Spacer(Modifier.weight(1f))
+                        transportKeys()
+                    }
+                    TvTransportAlign.Center -> {
+                        val split = tvDockCenterSplit(items.size)
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { buttons(items.take(split)) }
+                        transportKeys()
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { buttons(items.drop(split)) }
+                    }
                 }
             }
         }
@@ -574,12 +607,13 @@ private fun DockAction(
     onClick: () -> Unit,
     on: Boolean = false,
     state: String? = null,
+    size: Dp = TvDockButton,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
         modifier = modifier
-            .size(48.dp)
+            .size(size)
             .tvFocusRing(CircleShape)
             .semantics {
                 role = Role.Button
@@ -592,6 +626,44 @@ private fun DockAction(
     ) {
         Box(contentAlignment = Alignment.Center) { Icon(icon, label) }
     }
+}
+
+/** 控制条圆钮的标准直径和间距；按钮多、屏幕窄时由 [tvDockMetrics] 收紧。 */
+internal val TvDockButton = 48.dp
+internal val TvDockSpacing = 12.dp
+private val TvDockMinSpacing = 4.dp
+private val TvDockMinButton = 36.dp
+
+/** 传输键组最宽的时候：播放中两段间距拉开（[TransportGroupSize.playingGap]）。 */
+private val TvTransportMaxWidth = TransportGroupSize.Tv.sideWidth * 2 + TransportGroupSize.Tv.playWidth +
+    TransportGroupSize.Tv.playingGap * 2
+
+/** 传输键组和旁边按钮之间至少留这么宽。 */
+private val TvDockGroupGap = 16.dp
+
+internal data class TvDockMetrics(val button: Dp, val spacing: Dp)
+
+/** 居中时左边放几个：前一半在左（单数时右边多一个）。 */
+internal fun tvDockCenterSplit(count: Int): Int = count / 2
+
+/**
+ * 按控制条这一行的宽度 [width] 算圆钮直径和间距：12 个全开时标准尺寸放不下（尤其传输键居中、两边各一半），
+ * 先把间距从 12 收到 4，还放不下再把按钮从 48 缩到最小 36。
+ */
+internal fun tvDockMetrics(width: Dp, count: Int, transport: TvTransportAlign): TvDockMetrics {
+    if (count <= 0) return TvDockMetrics(TvDockButton, TvDockSpacing)
+    // 每一段（居中时是较多的那半边）能用的宽度和按钮个数
+    val (room, n) = when (transport) {
+        TvTransportAlign.Center -> {
+            val side = (width - TvTransportMaxWidth) / 2 - TvDockGroupGap
+            side to (count - tvDockCenterSplit(count))
+        }
+        else -> (width - TvTransportMaxWidth - TvDockGroupGap) to count
+    }
+    if (n <= 1) return TvDockMetrics(TvDockButton.coerceAtMost(room.coerceAtLeast(TvDockMinButton)), TvDockSpacing)
+    val spacing = ((room - TvDockButton * n) / (n - 1)).coerceIn(TvDockMinSpacing, TvDockSpacing)
+    val button = ((room - spacing * (n - 1)) / n).coerceIn(TvDockMinButton, TvDockButton)
+    return TvDockMetrics(button, spacing)
 }
 
 /** 换源结果：浮在控制条上方 8 秒，不挤动歌词；环境模式下随控制条淡出。 */

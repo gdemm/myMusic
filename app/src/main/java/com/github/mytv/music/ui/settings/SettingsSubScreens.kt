@@ -70,6 +70,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -88,6 +89,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -102,6 +104,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -153,6 +156,7 @@ import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.StartupPage
 import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
 import com.github.mytv.music.ui.components.IconTone
@@ -167,6 +171,7 @@ import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.providerName
@@ -224,6 +229,27 @@ fun AppearanceSettingsScreen(
         item(key = "startup", contentType = "startupOptions") {
             StartupPageOptions(state.startupTab) { actions.setStartupTab(it) }
         }
+        item(key = "navHead", contentType = "sectionHeader") { SectionLabel("导航入口") }
+        item(key = "navTabs", contentType = "navTabs") {
+            val hidden = state.hiddenTabs
+            SegmentedGroup {
+                TopTab.entries.forEachIndexed { index, tab ->
+                    val pinned = tab == TopTab.Library
+                    SwitchRow(
+                        title = tab.label,
+                        checked = pinned || tab.route !in hidden,
+                        onCheckedChange = { visible -> actions.setTabHidden(tab.route, !visible) },
+                        index = index,
+                        count = TopTab.entries.size,
+                        icon = tab.icon,
+                        enabled = !pinned,
+                    )
+                }
+            }
+        }
+        item(key = "navNote", contentType = "note") {
+            SettingsNote("隐藏入口只影响底部导航栏、侧边栏和电视导航抽屉；「我的」里有设置入口，固定显示不能隐藏。启动页选中的入口被隐藏时，启动改用第一个可见入口。")
+        }
         item(key = "interfaceScaleHead", contentType = "sectionHeader") { SectionLabel("显示比例") }
         item(key = "interfaceScale", contentType = "interfaceScale") {
             SliderCard(
@@ -249,8 +275,8 @@ fun AppearanceSettingsScreen(
                     modifier = groupWidth,
                 )
                 SettingsNote(
-                    if (tv) "电视三米开外看着调，调到看得清为止。只放大文字，卡片和列表会跟着长高。"
-                    else "只放大界面文字和歌词，间距、图标尺寸不变。",
+                    if (tv) "电视三米开外看着调，调到看得清为止。只调整文字大小，卡片和列表会跟着变化。"
+                    else "只调整界面文字和歌词大小，间距、图标尺寸不变。",
                 )
             }
         }
@@ -313,7 +339,7 @@ fun AppearanceSettingsScreen(
                 onCheckedChange = { actions.setReduceMotion(it) },
                 index = if (tv) 0 else 1,
                 count = if (tv) 1 else 2,
-                summary = "关闭形变、波浪和页面转场",
+                summary = "关闭形变、波浪和页面转场；低内存设备自动开启",
                 icon = Icons.Filled.Animation,
             )
         }
@@ -363,17 +389,17 @@ private fun LayoutModeChips(selected: LayoutMode, onSelect: (LayoutMode) -> Unit
     }
 }
 
-/** 启动页：冷打开应用时先停在哪个顶层入口。设置里存的是路由，认不出来的回默认「榜单」。 */
+/** 启动页：冷打开应用时停在哪个顶层入口，或者直接打开播放页 / 海报墙。设置里存的是 id，认不出来的回默认「榜单」。 */
 @Composable
 private fun StartupPageOptions(selectedRoute: String, onSelect: (String) -> Unit) {
-    val selected = TopTab.entries.firstOrNull { it.route == selectedRoute } ?: TopTab.Charts
+    val selected = StartupPage.byId(selectedRoute) ?: StartupPage.Charts
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TopTab.entries.forEach { tab ->
-                MusicChip(tab.label, tab == selected, description = "启动页：${tab.label}") { onSelect(tab.route) }
+            StartupPage.entries.forEach { page ->
+                MusicChip(page.label, page == selected, description = "启动页：${page.label}") { onSelect(page.id) }
             }
         }
-        SettingsNote("从桌面图标、最近任务打开时停在这一页；桌面小组件点开仍然去它指定的页面。")
+        SettingsNote("从桌面图标、最近任务打开时停在这一页；选播放页或海报墙时，有上次的队列就启动后直接打开。桌面小组件点开仍然去它指定的页面。")
     }
 }
 
@@ -1264,6 +1290,7 @@ private fun SourceRow(
         scrollOnNextIndex = true
         onMove(delta)
     }
+    val focus = remember { OrderRowFocus() }
     Row(
         modifier
             .fillMaxWidth()
@@ -1272,6 +1299,7 @@ private fun SourceRow(
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
             .background(scheme.surfaceContainerLow)
+            .orderRowFocus(focus, index)
             // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
             .clickable(onClickLabel = "关闭$name", onClick = onToggle)
             .semantics {
@@ -1308,12 +1336,64 @@ private fun SourceRow(
         }
         // Switch 只作显示：开关由整行点，和别的设置行一致
         Switch(checked = true, onCheckedChange = null)
-        IconButton(onClick = { move(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
-        }
-        IconButton(onClick = { move(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
-        }
+        OrderMoveButtons(name, index, count, tv, focus, ::move)
+    }
+}
+
+/**
+ * 排序行（整行可点）里行尾两个箭头的焦点：箭头在整行这个焦点目标里面，遥控器按方向找焦点只在同级之间找，
+ * 不会从整行走进它自己的子节点，所以由整行把右键指给箭头、上移箭头把左键指回整行。
+ */
+@Stable
+internal class OrderRowFocus {
+    val row = FocusRequester()
+    val up = FocusRequester()
+    val down = FocusRequester()
+}
+
+/** 放在整行的 clickable 前面。排第一时上移不可用，右键直接到下移。 */
+internal fun Modifier.orderRowFocus(focus: OrderRowFocus, index: Int): Modifier =
+    focusRequester(focus.row).focusProperties { right = if (index > 0) focus.up else focus.down }
+
+/**
+ * 行尾的上移 / 下移。电视上到头了按钮不禁用、只变灰（同跟拍校准）：禁用会把手上的焦点弄丢，
+ * 挪到第一位后焦点就不知道去哪了。
+ */
+@Composable
+internal fun OrderMoveButtons(
+    label: String,
+    index: Int,
+    count: Int,
+    tv: Boolean,
+    focus: OrderRowFocus,
+    onMove: (Int) -> Unit,
+) {
+    OrderMoveButton(
+        Icons.Filled.KeyboardArrowUp, "上移$label", active = index > 0, tv = tv,
+        modifier = Modifier.focusRequester(focus.up).focusProperties { left = focus.row },
+    ) { onMove(-1) }
+    OrderMoveButton(
+        Icons.Filled.KeyboardArrowDown, "下移$label", active = index < count - 1, tv = tv,
+        modifier = Modifier.focusRequester(focus.down),
+    ) { onMove(1) }
+}
+
+@Composable
+private fun OrderMoveButton(
+    icon: ImageVector,
+    description: String,
+    active: Boolean,
+    tv: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = { if (active) onClick() },
+        enabled = active || tv,
+        modifier = modifier.tvFocusRing(CircleShape),
+    ) {
+        val color = LocalContentColor.current
+        Icon(icon, description, tint = if (active) color else color.copy(alpha = 0.38f))
     }
 }
 
@@ -1641,6 +1721,7 @@ private fun AccountRow(
     onResetPrompt: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     // 已登录且拿到资料时展示账号卡片：头像、昵称、会员/等级；拿不到资料就保持原来的平台行
     val avatar = profile?.avatar.orEmpty()
     val summary = when {
@@ -1689,7 +1770,7 @@ private fun AccountRow(
                     Box {
                         IconButton(
                             onClick = { menuOpen = true },
-                            modifier = Modifier.tvFocusRing(CircleShape),
+                            modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape),
                         ) {
                             Icon(
                                 Icons.Filled.MoreVert,
@@ -1697,7 +1778,7 @@ private fun AccountRow(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, restoreFocus = triggerFocus) {
                             DropdownMenuItem(
                                 text = { Text("导入我的歌单…") },
                                 onClick = {
@@ -1860,22 +1941,30 @@ private fun QrLoginBody(
             val url = login?.session?.url.orEmpty()
             when {
                 image.startsWith("data:") -> {
-                    // 平台直接返回的二维码图片：解码放后台线程，放大时用最近邻，保持边缘清晰
-                    val bitmap by produceState<ImageBitmap?>(initialValue = null, image) {
+                    // 平台直接返回的二维码图片：解码放后台线程，放大时用最近邻，保持边缘清晰。
+                    // 解不出来（坏 data URL）不能让方框一直空着，给个错误图标让用户去刷新
+                    val decoded by produceState<Pair<Boolean, ImageBitmap?>>(false to null, image) {
                         value = withContext(Dispatchers.Default) {
-                            runCatching {
+                            val bitmap = runCatching {
                                 val bytes = android.util.Base64.decode(image.substringAfter(','), android.util.Base64.DEFAULT)
                                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                             }.getOrNull()
+                            true to bitmap
                         }
                     }
-                    val decoded = bitmap
-                    if (decoded != null) {
-                        androidx.compose.foundation.Image(
-                            decoded,
+                    val (done, bitmap) = decoded
+                    when {
+                        bitmap != null -> androidx.compose.foundation.Image(
+                            bitmap,
                             "登录二维码",
                             Modifier.fillMaxSize(),
                             filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                        )
+                        done -> Icon(
+                            Icons.Filled.ErrorOutline,
+                            "没有二维码",
+                            Modifier.size(48.dp),
+                            tint = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
@@ -2009,14 +2098,14 @@ private fun PasswordLoginDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).tvFieldFocusExit(),
                     label = { Text("用户名") },
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                     label = { Text("密码") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -2138,7 +2227,7 @@ private fun SodaSignerDialog(
                         OutlinedTextField(
                             value = url,
                             onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).tvFieldFocusExit(),
                             label = { Text("签名服务地址") },
                             placeholder = { Text("http://192.168.1.10:8899/sign") },
                             singleLine = true,
@@ -2146,7 +2235,7 @@ private fun SodaSignerDialog(
                         OutlinedTextField(
                             value = token,
                             onValueChange = { token = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                             label = { Text("Token（可选）") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,

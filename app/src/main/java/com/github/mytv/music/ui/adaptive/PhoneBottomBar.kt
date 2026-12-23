@@ -64,6 +64,7 @@ import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.visibleTopTabs
 import com.github.mytv.music.ui.openLabel
 import com.github.mytv.music.ui.components.LocalSelectionChrome
 import com.github.mytv.music.ui.components.PlayButtonSize
@@ -87,7 +88,8 @@ private val FloatingMargin = 16.dp
  * 有歌在播时是迷你播放器 + 短导航栏；没歌在播时只有浮动导航条，它离底边还有 16dp。
  */
 fun phoneOverlayHeight(hasMini: Boolean): Dp =
-    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2 else NavBarHeight + FloatingMargin
+    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2
+    else NavBarHeight + FloatingMargin
 
 /**
  * 手机底部：多选时 MiniPlayer 的槽位换成悬浮多选菜单，原项目贴底导航继续保留；
@@ -106,6 +108,7 @@ fun PhoneBottomBar(
     val blur = LocalBlurPolicy.current.enabled
     val container = MaterialTheme.colorScheme.surfaceContainer
     val selection = LocalSelectionChrome.current?.current?.takeIf { it.showDock }
+    val tabs = visibleTopTabs(state.hiddenTabs)
     Column(modifier.fillMaxWidth()) {
         AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
             val content = selection
@@ -121,7 +124,7 @@ fun PhoneBottomBar(
                 containerColor = Color.Transparent,
                 windowInsets = WindowInsets.navigationBars,
             ) {
-                TopTab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     val on = selected == tab.route
                     ShortNavigationBarItem(
                         selected = on,
@@ -145,7 +148,7 @@ fun PhoneBottomBar(
                     .padding(bottom = FloatingMargin),
                 contentAlignment = Alignment.Center,
             ) {
-                FloatingNavBar(selected = selected, onSelect = onSelect, blur = blur, container = container)
+                FloatingNavBar(selected = selected, tabs = tabs, onSelect = onSelect, blur = blur, container = container)
             }
         }
     }
@@ -166,6 +169,7 @@ private val PillPadding = 8.dp
 @Composable
 private fun FloatingNavBar(
     selected: String,
+    tabs: List<TopTab>,
     onSelect: (String) -> Unit,
     blur: Boolean,
     container: Color,
@@ -188,7 +192,7 @@ private fun FloatingNavBar(
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TopTab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val on = selected == tab.route
             ShortNavigationBarItem(
                 selected = on,

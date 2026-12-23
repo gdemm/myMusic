@@ -78,6 +78,7 @@ import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.data.local.LocalIdentity
 import com.github.mytv.music.data.local.LocalItem
 import com.github.mytv.music.data.local.LocalLibrary
+import com.github.mytv.music.data.local.LocalLrc
 import com.github.mytv.music.data.local.LocalMatchMethod
 import com.github.mytv.music.data.local.LocalMatchNetworkException
 import com.github.mytv.music.data.local.LocalTags
@@ -95,6 +96,7 @@ import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -154,6 +156,10 @@ internal fun LocalTrackInfoSheet(
     val hasLrc by produceState(initialValue = row.lrcUri.isNotBlank(), row.localId, row.lrcUri, row.dataPath) {
         value = withContext(Dispatchers.IO) { library.hasSidecar(row) }
     }
+    val embedded by produceState<String?>(null, row.localId, row.uri, row.dataPath) {
+        value = withContext(Dispatchers.IO) { library.readEmbedded(row) }
+    }
+    val timedEmbedded = embedded?.let(LocalLrc::looksLikeLrc) == true
     AdaptiveSheet(
         onDismiss = onDismiss,
         title = song.title,
@@ -196,11 +202,13 @@ internal fun LocalTrackInfoSheet(
                 onClick = null,
                 icon = Icons.Filled.Lyrics,
                 summary = when {
+                    timedEmbedded -> "用文件内嵌的歌词"
                     hasLrc && preferLrc -> "用文件旁的同名 .lrc"
                     match != null && hasLrc -> "用${providerName(emptyList(), row.matchProvider)}的歌词；文件旁有同名 .lrc"
                     match != null -> "用${providerName(emptyList(), row.matchProvider)}的歌词"
                     hasLrc -> "用文件旁的同名 .lrc"
-                    else -> "没有歌词：匹配上或在文件旁放同名 .lrc 就有"
+                    embedded != null -> "用文件内嵌的歌词"
+                    else -> "没有歌词：匹配上、文件旁放同名 .lrc 或文件里带歌词就有"
                 },
                 showChevron = false,
             )
@@ -331,7 +339,7 @@ internal fun LocalRematchSheet(target: LocalMatchTarget, library: LocalLibrary, 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).tvFieldFocusExit(),
                 singleLine = true,
                 label = { Text("搜索") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -604,6 +612,7 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
     providers.forEachIndexed { at, provider ->
         val slot = slots.firstOrNull { it.provider == provider.id }
         var menu by remember(provider) { mutableStateOf(false) }
+        val triggerFocus = remember(provider) { FocusRequester() }
         // 队列里这首在这个云端的那一项：正在传、等着、失败了都写在说明里，不再给“上传”按钮
         val queued = uploadState?.find(localId)?.firstOrNull { it.provider == provider }?.item
         val queuedText = when {
@@ -644,10 +653,10 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
                         modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
                     ) { Text(if (slot == null) "上传" else "重新上传") }
                     slot != null && slot.status != CloudRefStatus.DELETED -> Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.tvFocusRing(androidx.compose.foundation.shape.CircleShape)) {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(androidx.compose.foundation.shape.CircleShape)) {
                             Icon(Icons.Filled.MoreVert, "${cloudInText(provider).trimStart()}副本的更多操作")
                         }
-                        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, restoreFocus = triggerFocus) {
                             if (onUpload != null && provider.canUpload) {
                                 DropdownMenuItem(
                                     text = { Text("重新上传到${cloudInText(provider).trimEnd()}") },

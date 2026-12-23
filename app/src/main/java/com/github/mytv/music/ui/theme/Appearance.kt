@@ -3,9 +3,12 @@ package com.github.mytv.music.ui.theme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 import com.github.mytv.music.data.HapticStrength
 import com.github.mytv.music.data.INTERFACE_SCALE_DEFAULT
+import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import kotlin.math.abs
 
 /** 品牌松绿，封面取色失败、没有壁纸取色时的兜底种子色。 */
@@ -40,10 +43,12 @@ enum class LayoutMode(val label: String) {
 }
 
 /**
- * 界面文字大小：把 [scale] 乘到系统字号上，只放大文字，dp 尺寸不变。
- * 电视三米开外看不清小字时往上调；列表和卡片会随着文字变高。
+ * 界面文字大小：把 [scale] 乘到系统字号上，只调整文字，dp 尺寸不变。
+ * 列表和卡片会随着文字变高或变矮。
  */
 enum class FontScale(val label: String, val scale: Float) {
+    Small("小", 0.8f),
+    Medium("中", 0.9f),
     Standard("标准", 1f),
     Large("大", 1.15f),
     Larger("更大", 1.3f),
@@ -87,6 +92,15 @@ data class Appearance(
         "light" -> false
         else -> system
     }
+}
+
+/**
+ * 抵消 [Appearance.interfaceScale] 之后的 dp：同一个值在界面比例调大调小时物理大小不变。
+ * 二维码这类要固定大小、不跟着页面缩放的元素用。
+ */
+internal fun unscaledDp(value: Dp, interfaceScale: Int): Dp {
+    val scale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE).toFloat() / INTERFACE_SCALE_DEFAULT
+    return if (scale == 1f) value else value / scale
 }
 
 /** 自选颜色的色板：覆盖色相环，彩度足够让 HCT 生成有区分度的配色。 */

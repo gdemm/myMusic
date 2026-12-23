@@ -1,11 +1,16 @@
 package com.github.mytv.music.ui
 
 import android.app.Activity
-import android.os.SystemClock
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.AnimatedVisibility
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -48,6 +54,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -63,6 +71,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -81,6 +90,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.github.mytv.music.CrashReport
@@ -96,6 +106,7 @@ import com.github.mytv.music.ui.adaptive.PhoneBottomBar
 import com.github.mytv.music.ui.adaptive.TabletNavRail
 import com.github.mytv.music.ui.adaptive.phoneOverlayHeight
 import com.github.mytv.music.ui.charts.discoverRoutes
+import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalSongSwipeEnv
 import com.github.mytv.music.ui.components.LocalSwipeNotifier
@@ -110,8 +121,10 @@ import com.github.mytv.music.ui.components.LocalPageChromeScheme
 import com.github.mytv.music.ui.components.LocalSelectionChrome
 import com.github.mytv.music.ui.components.PageChromeScheme
 import com.github.mytv.music.ui.components.SelectionActionDock
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.libraryRoutes
 import com.github.mytv.music.ui.stats.statsRoutes
 import com.github.mytv.music.ui.player.LocalPlayerBottomChrome
@@ -127,7 +140,11 @@ import com.github.mytv.music.ui.player.SleepTimerSheet
 import com.github.mytv.music.ui.poster.PosterWallBottomChrome
 import com.github.mytv.music.ui.poster.PosterWallScreen
 import com.github.mytv.music.ui.search.searchRoutes
+import com.github.mytv.music.ui.settings.LocalTvPhonePanel
+import com.github.mytv.music.ui.settings.TvPhonePanelHost
+import com.github.mytv.music.ui.settings.TvPhonePanelRoot
 import com.github.mytv.music.ui.settings.settingsRoutes
+import com.github.mytv.music.ui.theme.LocalAppearance
 import com.github.mytv.music.ui.theme.LocalHazeState
 import com.github.mytv.music.ui.theme.PlayerTheme
 import com.github.mytv.music.ui.tv.TvNavRail
@@ -135,8 +152,6 @@ import com.github.mytv.music.widget.SearchRequest
 import com.github.mytv.music.widget.WidgetTarget
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-
-private const val EXIT_BACK_WINDOW_MS = 2_000L
 
 /** 顶层入口。设置不再占一格：手机在“我的”右上角，平板和电视在导航栏底部。 */
 enum class TopTab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -175,10 +190,6 @@ private sealed interface PendingNav {
     data class Detail(val base: String, val key: String) : PendingNav
 }
 
-/** 设置里存的启动页路由 → 顶层入口；空或认不出来就回默认「榜单」。 */
-private fun String?.toTopTab(): TopTab =
-    TopTab.entries.firstOrNull { it.route == this } ?: TopTab.Charts
-
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MyMusicApp(model: MusicViewModel) {
@@ -209,13 +220,22 @@ fun MyMusicApp(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
+    // 减少动画设置同时控制页面转场
+    val reduceMotion = LocalAppearance.current.reduceMotion
+    // 电视：焦点在内容区里。返回时被 pop 掉的页面连同焦点一起销毁，靠它判断要不要把焦点收回来
+    val contentFocus = remember { FocusRequester() }
+    var contentFocused by remember { mutableStateOf(false) }
+    // 返回后找不到原来那一项时的落脚点（内容区左上角 1dp 不可见点），平时不可聚焦
+    val anchorFocus = remember { FocusRequester() }
+    var anchorFocusable by remember { mutableStateOf(false) }
     // 播放页打开时它自己上报底部控件区的高度，更新胶囊读它让开
     val playerChrome = remember { PlayerBottomChrome() }
     val hazeState = rememberHazeState()
     val pageChrome = remember { PageChromeScheme() }
     val selectionChrome = remember { SelectionChrome() }
-    // 启动页只在建图时定一次；记住的是用户选的那个，切走的tab由返回栈同步
-    val startupTab = state.startupTab.toTopTab()
+    // 导航栏里可见的入口（设置里可以隐藏）；启动页只在建图时定一次，切走的 tab 由返回栈同步
+    val visibleTabs = remember(state.hiddenTabs) { visibleTopTabs(state.hiddenTabs) }
+    val startupTab = startupTabFor(state.startupTab, state.hiddenTabs)
     var selectedTab by rememberSaveable { mutableStateOf(startupTab.route) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
@@ -256,7 +276,14 @@ fun MyMusicApp(model: MusicViewModel) {
     val visibleEntries by nav.visibleEntries.collectAsState()
     fun navigating() = nav.visibleEntries.value.size > 1
 
+    // 电视离开当前页（push 新页或切入口）前记下内容区正聚焦的那一项，返回时回到它
+    fun captureContentFocus() {
+        if (!window.isTv) return
+        runCatching { contentFocus.saveFocusedChild() }
+    }
+
     fun navigateRoute(route: String, options: NavOptionsBuilder.() -> Unit = {}) {
+        captureContentFocus()
         if (navigating()) {
             pendingNav = PendingNav.Route(route, options)
         } else {
@@ -266,6 +293,7 @@ fun MyMusicApp(model: MusicViewModel) {
 
     fun openDetailRoute(base: String, key: String) {
         if (key.isBlank()) return
+        captureContentFocus()
         if (navigating()) {
             pendingNav = PendingNav.Detail(base, key)
         } else {
@@ -279,6 +307,7 @@ fun MyMusicApp(model: MusicViewModel) {
             nav.popBackStack(tab, inclusive = false)
             return
         }
+        captureContentFocus()
         selectedTab = tab
         nav.navigate(tab) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -297,6 +326,7 @@ fun MyMusicApp(model: MusicViewModel) {
         ) {
             return
         }
+        captureContentFocus()
         nav.navigate(route) { launchSingleTop = true }
     }
 
@@ -324,6 +354,8 @@ fun MyMusicApp(model: MusicViewModel) {
     val app = remember(nav, model, actions) {
         AppNav(nav, model, actions, ::openTab, ::openSettings, ::navigateRoute, ::openDetailRoute)
     }
+    // 电视「手机点歌」：搜索页亮二维码，服务挂在根上（见下面 TvPhonePanelRoot），换页不断
+    val phonePanel = remember { TvPhonePanelHost() }
     LaunchedEffect(window.showNowPlayingPane) { model.setAutoOpenPlayer(!window.showNowPlayingPane) }
 
     // 桌面小组件点进来要去的页面：冷启动和已在前台都从这里走（MainActivity 把 Intent 里的目标交给 ViewModel）
@@ -383,6 +415,37 @@ fun MyMusicApp(model: MusicViewModel) {
         if (owner != null) selectedTab = owner
     }
 
+    // 电视返回：被 pop 掉的页面连同里面聚焦的控件一起销毁，焦点随之落空，下一次按键的焦点搜索先碰到
+    // 导航抽屉，抽屉就弹出来了。转场结束后把焦点收回内容区：先还给离开这一页时聚焦的那一项（见
+    // captureContentFocus），交给页面自己的默认焦点，最后才落到隐形锚点上（下一次方向键进入页面第一项）。
+    val stackEntries by nav.currentBackStack.collectAsState()
+    var stackDepth by remember { mutableStateOf(stackEntries.size) }
+    val contentFocusedNow = rememberUpdatedState(contentFocused)
+    LaunchedEffect(window.isTv, stackEntries.size) {
+        val depth = stackEntries.size
+        val popped = depth < stackDepth
+        stackDepth = depth
+        if (!window.isTv || !popped || !contentFocusedNow.value) return@LaunchedEffect
+        // 先等一帧让退场转场挂上
+        withFrameNanos { }
+        var frames = 0
+        while (nav.visibleEntries.value.size > 1 && frames < 180) {
+            withFrameNanos { }
+            frames += 1
+        }
+        // 退场页面拆掉之后再看焦点有没有回来
+        withFrameNanos { }
+        withFrameNanos { }
+        if (contentFocused) return@LaunchedEffect
+        if (runCatching { contentFocus.restoreFocusedChild() }.getOrDefault(false)) return@LaunchedEffect
+        // 页面自己的默认焦点（「我的」延迟 120ms 才请求）再等一下
+        delay(200)
+        if (contentFocused) return@LaunchedEffect
+        anchorFocusable = true
+        withFrameNanos { }
+        runCatching { anchorFocus.requestFocus() }
+    }
+
     // 每次回到前台都通知一次：从“安装未知来源”设置页授权返回后要靠它继续安装
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.onAppForeground() }
     LaunchedEffect(Unit) {
@@ -425,8 +488,9 @@ fun MyMusicApp(model: MusicViewModel) {
                 message = message,
                 actionLabel = "在平台打开",
                 withDismissAction = true,
-                // 电视播放页锁住了焦点，遥控器够不到这条提示，不能让它一直挡在控制条上
-                duration = if (window.isTv && state.playerOpen) SnackbarDuration.Long else SnackbarDuration.Indefinite,
+                // 电视上遥控器焦点到不了 Snackbar（播放页、榜单页、歌单页都一样），点不到 ×，
+                // 一直显示就永远关不掉（#140）；电视一律限时自动消失，手机平板能点再留着等用户选
+                duration = if (window.isTv) SnackbarDuration.Long else SnackbarDuration.Indefinite,
             )
             if (result == SnackbarResult.ActionPerformed) actions.openDeepLink()
             actions.clearNotice()
@@ -440,7 +504,9 @@ fun MyMusicApp(model: MusicViewModel) {
     val selectionDock = selectionChrome.current?.takeIf { it.showDock }
     val overlayBottom = when {
         // 多选菜单与 MiniPlayer 同槽位；无播放进入时也按「Dock + 贴底导航」让位。
-        window.isPhone -> phoneOverlayHeight(hasMini = selectionDock != null || state.current != null) + navInset
+        window.isPhone -> phoneOverlayHeight(
+            hasMini = selectionDock != null || state.current != null,
+        ) + navInset
         // 横屏和没有固定侧栏的宽页使用悬浮 Dock，原底部播放条此时不再占一排。
         selectionDock != null && !window.isTv -> BottomPlayerBarHeight + navInset
         window.showBottomPlayerBar && state.current != null -> 0.dp
@@ -493,7 +559,10 @@ fun MyMusicApp(model: MusicViewModel) {
         LocalSelectionChrome provides selectionChrome,
         // 播放页在这里往上报底部控件高度，胶囊在同一个范围里读
         LocalPlayerBottomChrome provides playerChrome,
+        LocalTvPhonePanel provides if (window.isTv) phonePanel else null,
     ) {
+        // 放在这些 Local 里面：面板的设置目录要按 LocalAppWindow 判断电视
+        if (window.isTv) TvPhonePanelRoot(app, phonePanel)
         // 共享元素：手机上正在播放的封面从迷你播放器飞到播放页。
         // 底色跟着页面的外壳配色走：平板右侧播放栏顶上状态栏那一条露的是它，深色页面（海报视图）时状态栏图标是浅色的
         val shellSurface = MaterialTheme.colorScheme.surface
@@ -514,6 +583,7 @@ fun MyMusicApp(model: MusicViewModel) {
                     window.isTv -> TvNavRail(
                         selected = selectedTab,
                         current = state.current,
+                        tabs = visibleTabs,
                         onSelect = ::openTab,
                         onSettings = { openSettings("settings") },
                         onOpenNowPlaying = actions::openNowPlaying,
@@ -521,23 +591,54 @@ fun MyMusicApp(model: MusicViewModel) {
                     window.showRail -> ShellChromeTheme(pageChrome) {
                         TabletNavRail(
                             selected = selectedTab,
+                            tabs = visibleTabs,
                             onSelect = ::openTab,
                             onSettings = { openSettings("settings") },
                         )
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            // 电视：返回后焦点要落回内容区，而不是外壳那一行里的导航抽屉（见上面的返回恢复）
+                            .then(
+                                if (window.isTv) Modifier
+                                    .focusRequester(contentFocus)
+                                    .onFocusChanged { contentFocused = it.hasFocus }
+                                    .focusProperties {
+                                        // 按左键进抽屉再按右键回来时，回到刚才聚焦的那一项；
+                                        // 页面主动 requestFocus 时别被旧焦点顶掉
+                                        onEnter = {
+                                            if (requestedFocusDirection != FocusDirection.Enter) contentFocus.restoreFocusedChild()
+                                        }
+                                        onExit = { contentFocus.saveFocusedChild() }
+                                    }
+                                    .focusGroup()
+                                else Modifier,
+                            ),
+                    ) {
+                        if (window.isTv) {
+                            // 返回后找不到原来那一项时的落脚点：内容区左上角 1dp 不可见，平时不参与焦点搜索
+                            Box(
+                                Modifier
+                                    .size(1.dp)
+                                    .focusRequester(anchorFocus)
+                                    .onFocusChanged { if (!it.isFocused) anchorFocusable = false }
+                                    .focusProperties { canFocus = anchorFocusable }
+                                    .focusGroup(),
+                            )
+                        }
                         CompositionLocalProvider(LocalOverlayPadding provides PaddingValues(bottom = overlayBottom)) {
                             NavHost(
                                 navController = nav,
                                 startDestination = startupTab.route,
                                 // 手指一滚列表，开着的那一行收起
                                 modifier = Modifier.fillMaxSize().nestedScroll(swipeEnv.coordinator.scrollConnection).hazeSource(hazeState),
-                                enterTransition = { if (state.reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
-                                exitTransition = { if (state.reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
-                                popEnterTransition = { if (state.reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
-                                popExitTransition = { if (state.reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
+                                enterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
+                                exitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
+                                popEnterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
+                                popExitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
                             ) {
                                 discoverRoutes(app)
                                 com.github.mytv.music.ui.artist.artistRoutes(this, app)
@@ -614,8 +715,8 @@ fun MyMusicApp(model: MusicViewModel) {
             AnimatedVisibility(
                 visible = playerVisible,
                 // 手机上封面走共享元素，页面本身只淡入淡出；平板和电视没有迷你播放器，仍从下方滑入
-                enter = if (state.reduceMotion || window.isPhone) fadeIn() else slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 3 } + fadeIn(),
-                exit = if (state.reduceMotion || window.isPhone) fadeOut() else slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 3 } + fadeOut(),
+                enter = if (reduceMotion || window.isPhone) fadeIn() else slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 3 } + fadeIn(),
+                exit = if (reduceMotion || window.isPhone) fadeOut() else slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 3 } + fadeOut(),
             ) {
                 DisposableEffect(Unit) {
                     playerComposed.value = true
@@ -767,32 +868,70 @@ internal fun tvPlayerBackToOrigin(
     origin != null && origin.kind == "collection" && origin.key.isNotBlank()
 
 /**
- * 电视顶层入口的返回键：第一次提示，2 秒内再按退出。
+ * 电视顶层入口的返回键：按一下就弹退出框，「再按一次返回键退出」的提示写在框里，和选项同时出现；
+ * 框里再按返回就是直接退出（照设置里的后台播放：开着接着放，关着暂停），也可以选后台播放 / 强制退出 / 取消。
+ * 不管后台播放开没开，有歌时都给这几个选项；没歌时只有退出和取消。
  * 放在各入口路由里，页面自己的返回处理（编辑、菜单、播放页）比它晚注册，仍然优先。
  */
 @Composable
-fun TvExitBackHandler() {
+fun TvExitBackHandler(model: MusicViewModel) {
     if (!LocalAppWindow.current.isTv) return
     val context = LocalContext.current
+    val activity = context as? Activity
     val snackbar = LocalAppSnackbar.current
-    val scope = rememberCoroutineScope()
-    var lastBackAt by remember { mutableStateOf(0L) }
+    val state by model.state.collectAsState()
+    var exitOpen by remember { mutableStateOf(false) }
+    val confirmFocus = remember { FocusRequester() }
+    LaunchedEffect(exitOpen) {
+        if (exitOpen) confirmFocus.requestFocusWithRetry()
+    }
     // 电视没有手势，按键返回时事件流直接完成；统一走预测性返回，和触摸设备同一套分发
     PredictiveBackHandler { events ->
         try {
             events.collect { }
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastBackAt in 1L..EXIT_BACK_WINDOW_MS) {
-                (context as? Activity)?.finish()
-            } else {
-                lastBackAt = now
-                scope.launch {
-                    snackbar.currentSnackbarData?.dismiss()
-                    snackbar.showSnackbar("再按一次返回键退出应用")
-                }
-            }
+            snackbar.currentSnackbarData?.dismiss()
+            exitOpen = true
         } catch (_: CancellationException) {
         }
+    }
+    if (exitOpen) {
+        val hasSong = state.current != null
+        fun leave(action: () -> Unit = {}) {
+            action()
+            exitOpen = false
+            activity?.finish()
+        }
+        AppAlertDialog(
+            // 框里的返回键 = 第二下返回：直接退出。点框外不算（电视上也点不到）
+            onDismissRequest = { leave() },
+            properties = DialogProperties(dismissOnClickOutside = false),
+            title = { Text("退出应用") },
+            text = {
+                Text(
+                    when {
+                        !hasSong -> "再按一次返回键退出。"
+                        state.tvBackgroundPlay -> "再按一次返回键退出，音乐在后台接着放。强制退出会停止播放并关闭播放服务。"
+                        else -> "再按一次返回键退出并暂停播放。选后台播放可以让音乐接着放。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { leave { if (hasSong) model.keepPlayingOnExit() } },
+                    modifier = Modifier.focusRequester(confirmFocus).tvFocusRing(CircleShape),
+                ) { Text(if (hasSong) "后台播放" else "退出") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { exitOpen = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
+                    if (hasSong) {
+                        TextButton(onClick = { leave { model.forceExit() } }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                            Text("强制退出")
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

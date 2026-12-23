@@ -4,6 +4,19 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import com.github.mytv.music.data.TvTransportAlign
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +89,8 @@ import com.github.mytv.music.data.RHYTHM_OFFSET_MAX_MS
 import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.StageBackdropStyle
 import com.github.mytv.music.data.TabletopTop
+import com.github.mytv.music.data.TvDockAction
+import com.github.mytv.music.data.TvDockPrefs
 import com.github.mytv.music.data.TvNowPlaying
 import com.github.mytv.music.data.TvProgressStyle
 import com.github.mytv.music.lyricon.LyriconSubscriptionState
@@ -188,6 +203,7 @@ internal fun LyricsSettingsScreen(
     val mode = state.lyricsBackground
     val debuggable = rhythmDebugAvailable()
     var animationOpen by rememberSaveable { mutableStateOf(false) }
+    var addRemoteShortcutOpen by rememberSaveable { mutableStateOf(false) }
     val animationDraft = rememberAnimationDraft(animationOpen, state.lyricStage)
     val context = LocalContext.current
     val television = remember(context) { context.isTelevision() }
@@ -777,8 +793,59 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setTvPlayerDigitShortcuts,
                     index = 0,
                     count = 1,
-                    summary = "按数字键触发控制条右侧按钮：从月亮开始从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个）。方向键照旧切歌、快进快退和移动焦点",
+                    summary = "按数字键触发控制条上已显示的按钮：从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个），隐藏项不占号。方向键照旧切歌、快进快退和移动焦点",
                 )
+            }
+            item(key = "tvShortcutActionsHead", contentType = "sectionHeader") { SectionLabel("遥控器快捷指令") }
+            item(key = "tvShortcutActions", contentType = "remoteShortcuts") {
+                RemoteShortcutRows(
+                    shortcuts = state.remoteShortcuts,
+                    onAdd = { addRemoteShortcutOpen = true },
+                    onRemove = { shortcut -> actions.removeRemoteShortcut(shortcut.keyCode, shortcut.longPress) },
+                )
+            }
+            item(key = "tvShortcutActionsNote", contentType = "note") {
+                SettingsNote("按遥控器上自定义的按键执行指令，短按和长按各可绑定一条。方向键、确定、返回、音量、主页和电源键留给系统和导航，不能绑定；数字键绑定后会优先执行快捷指令，覆盖播放页的数字键快捷操作。")
+            }
+            item(key = "tvTransportHead", contentType = "sectionHeader") { SectionLabel("上一首 / 播放 / 下一首") }
+            item(key = "tvTransport", contentType = "toggleGroup") {
+                ConnectedToggleGroup(
+                    options = TvTransportAlign.entries,
+                    selected = state.tvDock.transport,
+                    onSelect = { align -> actions.setTvDockPrefs { it.copy(transport = align) } },
+                    label = { it.label },
+                    modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                )
+            }
+            item(key = "tvDockHead", contentType = "sectionHeader") { SectionLabel("控制条按钮") }
+            item(key = "tvDockActions", contentType = "dockOrder") {
+                val arranged = state.tvDock.arranged
+                SegmentedGroup {
+                    arranged.forEachIndexed { index, action ->
+                        // key 保证挪动后还是同一个节点，电视上焦点跟着这一行走
+                        key(action) {
+                            TvDockOrderRow(
+                                action = action,
+                                visible = state.tvDock.isVisible(action),
+                                index = index,
+                                count = arranged.size,
+                                onToggle = {
+                                    actions.setTvDockPrefs { prefs ->
+                                        prefs.copy(hidden = if (action in prefs.hidden) prefs.hidden - action else prefs.hidden + action)
+                                    }
+                                },
+                                onMove = { delta -> actions.setTvDockPrefs { it.move(action, delta) } },
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "tvDockReset", contentType = "reset") {
+                TextButton(
+                    onClick = { actions.setTvDockPrefs { TvDockPrefs() } },
+                    enabled = state.tvDock.customized,
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) { Text("恢复默认") }
             }
             item(key = "tvProgressHead", contentType = "sectionHeader") { SectionLabel("环境模式进度条") }
             item(key = "tvProgress", contentType = "toggleGroup") {
@@ -820,13 +887,91 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setTvBackgroundPlay,
                     index = 0,
                     count = 1,
-                    summary = "离开应用后音乐不中断：按 Home、切到别的应用、退出应用都接着放，和手机上一样",
+                    summary = "按 Home、切到别的应用或退出应用后，音乐都不中断，和手机一样",
                 )
             }
             item(key = "tvBackgroundPlayNote", contentType = "note") {
-                SettingsNote("要停就进应用按暂停，或者用通知栏、系统媒体控件上的停止。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
+                SettingsNote("在首页按返回键退出时会弹出“后台播放 / 强制退出”，不管这里开没开。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
             }
         }
+    }
+    if (addRemoteShortcutOpen) {
+        RemoteShortcutAddDialog(
+            onBind = { keyCode, longPress, action ->
+                actions.setRemoteShortcut(keyCode, longPress, action)
+                addRemoteShortcutOpen = false
+            },
+            onDismiss = { addRemoteShortcutOpen = false },
+        )
+    }
+}
+
+/**
+ * 控制条按钮的一行：名次、名称、显示开关（整行点）和行尾的上移 / 下移。和音乐源排序同一个做法，
+ * 遥控器右键从整行走到箭头、左键回整行，不用「拿起 / 放下」。
+ */
+@Composable
+private fun TvDockOrderRow(
+    action: TvDockAction,
+    visible: Boolean,
+    index: Int,
+    count: Int,
+    onToggle: () -> Unit,
+    onMove: (Int) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tv = LocalAppWindow.current.isTv
+    val shape = segmentShape(index, count)
+    // 整组是外层列表的一个 item，换位后列表不会自己滚：每挪一次把这一行拉回可视区
+    val bringIntoView = remember { BringIntoViewRequester() }
+    var scrollOnNextIndex by remember { mutableStateOf(false) }
+    LaunchedEffect(index) {
+        if (scrollOnNextIndex) {
+            withFrameNanos { }
+            bringIntoView.bringIntoView()
+            scrollOnNextIndex = false
+        }
+    }
+    fun move(delta: Int) {
+        scrollOnNextIndex = true
+        onMove(delta)
+    }
+    val focus = remember { OrderRowFocus() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
+            .heightIn(min = 64.dp)
+            .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
+            .clip(shape)
+            .background(scheme.surfaceContainerLow)
+            .orderRowFocus(focus, index)
+            .clickable(onClickLabel = if (visible) "隐藏${action.label}" else "显示${action.label}", onClick = onToggle)
+            .semantics {
+                role = Role.Switch
+                stateDescription = "第 ${index + 1} 位，" + if (visible) "已显示" else "已隐藏"
+            }
+            .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "${index + 1}",
+            Modifier.width(28.dp).clearAndSetSemantics {},
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            color = scheme.onSurfaceVariant,
+        )
+        Text(
+            action.label,
+            Modifier.weight(1f).padding(start = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+        )
+        // Switch 只作显示：开关由整行点，和别的设置行一致
+        Switch(checked = visible, onCheckedChange = null)
+        OrderMoveButtons(action.label, index, count, tv, focus, ::move)
     }
 }
 

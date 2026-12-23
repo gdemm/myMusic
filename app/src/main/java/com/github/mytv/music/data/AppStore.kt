@@ -373,11 +373,22 @@ internal fun mergeCookieHeader(current: String, updates: Map<String, String>): S
 const val INTERFACE_SCALE_DEFAULT = 100
 val INTERFACE_SCALE_RANGE = 50..200
 
+/** 「我的」里放着设置入口，哪个布局都不能隐藏；旧版本存进去的也按没隐藏处理。 */
+internal val PINNED_TAB_ROUTES = setOf("library")
+
+/** 导航栏隐藏入口键：逗号分隔的 TopTab.route，空串表示一个都没隐藏；固定入口不算隐藏。 */
+internal fun parseHiddenTabs(raw: String?): Set<String> =
+    raw?.split(',')?.map(String::trim)?.filter { it.isNotEmpty() && it !in PINNED_TAB_ROUTES }?.toSet().orEmpty()
+
 class SettingsStore(private val context: Context) {
     private val providerKey = stringPreferencesKey("provider")
     private val chartsSourceKey = stringPreferencesKey("charts_source")
     private val playlistsSourceKey = stringPreferencesKey("playlists_source")
     private val startupTabKey = stringPreferencesKey("startup_tab")
+    /** 导航栏里隐藏的顶层入口（TopTab.route），逗号分隔；空表示四个都显示。 */
+    private val hiddenTabsKey = stringPreferencesKey("hidden_tabs")
+    /** 电视遥控器快捷指令，见 [RemoteShortcutCodec]。 */
+    private val remoteShortcutsKey = stringPreferencesKey("remote_shortcuts")
     private val playlistsModeKey = stringPreferencesKey("playlists_mode")
     private val libraryPlaylistSortKey = stringPreferencesKey("library_playlist_sort")
     private val libraryPlaylistReversedKey = booleanPreferencesKey("library_playlist_reversed")
@@ -391,6 +402,7 @@ class SettingsStore(private val context: Context) {
     private val cookiesKey = stringPreferencesKey("cookies")
     private val cookieUpdatedAtKey = stringPreferencesKey("cookie_updated_at")
     private val favoriteSyncKey = stringPreferencesKey("favorite_sync")
+    private val favoriteSyncEnabledKey = booleanPreferencesKey("favorite_sync_enabled")
     private val sodaSignerUrlKey = stringPreferencesKey("soda_signer_url")
     private val sodaSignerTokenKey = stringPreferencesKey("soda_signer_token")
     private val sodaSignerEnabledKey = booleanPreferencesKey("soda_signer_enabled")
@@ -528,6 +540,8 @@ class SettingsStore(private val context: Context) {
             chartsSource = values[chartsSourceKey] ?: "",
             playlistsSource = values[playlistsSourceKey] ?: "",
             startupTab = values[startupTabKey] ?: "",
+            hiddenTabs = parseHiddenTabs(values[hiddenTabsKey]),
+            remoteShortcuts = RemoteShortcutCodec.parse(values[remoteShortcutsKey]),
             playlistsMode = values[playlistsModeKey] ?: "",
             libraryPlaylistSort = LibraryPlaylistSort.fromName(values[libraryPlaylistSortKey]),
             libraryPlaylistReversed = values[libraryPlaylistReversedKey] ?: false,
@@ -540,6 +554,7 @@ class SettingsStore(private val context: Context) {
             cookies = runCatching { json.decodeFromString<Map<String, String>>(values[cookiesKey] ?: "{}") }
                 .getOrDefault(emptyMap()),
             favoriteSync = favoriteSyncPreferences(values[favoriteSyncKey]),
+            favoriteSyncEnabled = values[favoriteSyncEnabledKey] ?: true,
             sodaSignerUrl = values[sodaSignerUrlKey] ?: "",
             sodaSignerToken = values[sodaSignerTokenKey] ?: "",
             sodaSignerEnabled = values[sodaSignerEnabledKey] ?: true,
@@ -579,6 +594,7 @@ class SettingsStore(private val context: Context) {
             coverShape = values[coverShapeKey].toCoverShapeChoice(),
             tvAmbientClock = values[tvAmbientClockKey] ?: true,
             tvPlayerDigitShortcuts = values[tvPlayerDigitShortcutsKey] ?: true,
+            tvDock = TvDockPrefsCodec.read(values),
             tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
             tvNowPlaying = values[tvNowPlayingKey].toTvNowPlaying(),
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
@@ -649,6 +665,25 @@ class SettingsStore(private val context: Context) {
     suspend fun chartsSource(value: String) = context.dataStore.edit { it[chartsSourceKey] = value }
     suspend fun playlistsSource(value: String) = context.dataStore.edit { it[playlistsSourceKey] = value }
     suspend fun startupTab(value: String) = context.dataStore.edit { it[startupTabKey] = value }
+    suspend fun hiddenTabs(value: Set<String>) = context.dataStore.edit {
+        it[hiddenTabsKey] = value.map(String::trim)
+            .filter { tab -> tab.isNotEmpty() && tab !in PINNED_TAB_ROUTES }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+    }
+    /** 同键同方式后写覆盖先写的；不能绑定的键直接忽略。 */
+    suspend fun remoteShortcut(keyCode: Int, longPress: Boolean, action: RemoteShortcutAction) =
+        context.dataStore.edit { values ->
+            val current = RemoteShortcutCodec.parse(values[remoteShortcutsKey])
+            values[remoteShortcutsKey] = RemoteShortcutCodec.format(current + RemoteShortcut(keyCode, longPress, action))
+        }
+    suspend fun removeRemoteShortcut(keyCode: Int, longPress: Boolean) = context.dataStore.edit { values ->
+        val current = RemoteShortcutCodec.parse(values[remoteShortcutsKey])
+        values[remoteShortcutsKey] = RemoteShortcutCodec.format(
+            current.filterNot { it.keyCode == keyCode && it.longPress == longPress },
+        )
+    }
     suspend fun playlistsMode(value: String) = context.dataStore.edit { it[playlistsModeKey] = value }
     suspend fun libraryPlaylistSort(value: LibraryPlaylistSort) =
         context.dataStore.edit { it[libraryPlaylistSortKey] = value.name }
@@ -719,6 +754,9 @@ class SettingsStore(private val context: Context) {
     suspend fun coverShape(value: CoverShapeChoice) = context.dataStore.edit { it[coverShapeKey] = value.name }
     suspend fun tvAmbientClock(value: Boolean) = context.dataStore.edit { it[tvAmbientClockKey] = value }
     suspend fun tvPlayerDigitShortcuts(value: Boolean) = context.dataStore.edit { it[tvPlayerDigitShortcutsKey] = value }
+    suspend fun tvDock(transform: (TvDockPrefs) -> TvDockPrefs) = context.dataStore.edit {
+        TvDockPrefsCodec.write(it, transform(TvDockPrefsCodec.read(it)))
+    }
     suspend fun tvProgressStyle(value: TvProgressStyle) = context.dataStore.edit { it[tvProgressStyleKey] = value.name }
     suspend fun tvNowPlaying(value: TvNowPlaying) = context.dataStore.edit { it[tvNowPlayingKey] = value.name }
     suspend fun tabletopTop(value: TabletopTop) = context.dataStore.edit { it[tabletopTopKey] = value.name }
@@ -1178,6 +1216,11 @@ class SettingsStore(private val context: Context) {
         return saved
     }
 
+    /** 收藏联动总开关：关闭后收藏只写本机，不再增删平台歌单里的歌曲。 */
+    suspend fun favoriteSyncEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[favoriteSyncEnabledKey] = enabled
+    }
+
     suspend fun cookie(provider: String, cookie: String) = context.dataStore.edit {
         val current = runCatching {
             json.decodeFromString<Map<String, String>>(it[cookiesKey] ?: "{}")
@@ -1356,8 +1399,12 @@ data class AppSettings(
     val provider: String = "netease",
     val chartsSource: String = "",
     val playlistsSource: String = "",
-    /** 冷启动打开的顶层入口（TopTab.route），空表示默认「榜单」。 */
+    /** 冷启动打开的顶层入口（TopTab.route）或整页（player / poster_wall），空表示默认「榜单」。 */
     val startupTab: String = "",
+    /** 导航栏里隐藏的顶层入口（TopTab.route）；空表示四个都显示。 */
+    val hiddenTabs: Set<String> = emptySet(),
+    /** 电视遥控器快捷指令，见 [RemoteShortcutCodec]。 */
+    val remoteShortcuts: List<RemoteShortcut> = emptyList(),
     /** 歌单页上次用的浏览方式（PlaylistMode 名字），空表示默认「推荐」。 */
     val playlistsMode: String = "",
     /** “我的”页自建歌单总览：排序、整体反序和每个歌单最近成功起播的时间。 */
@@ -1375,6 +1422,8 @@ data class AppSettings(
     val layoutMode: String = "Auto",
     val cookies: Map<String, String> = emptyMap(),
     val favoriteSync: Map<String, FavoriteSyncPreference> = emptyMap(),
+    /** 收藏时是否联动平台：关闭后只收藏到 App，各音源的收藏目标保留但不执行。 */
+    val favoriteSyncEnabled: Boolean = true,
     /**
      * 汽水签名器（sodam / libmssdk 的 /sign 协议）。地址和 Token 留空表示用内置的
      * SodaM 公共签名服务；[sodaSignerEnabled] 关掉后只用公开试听流。
@@ -1443,8 +1492,9 @@ data class AppSettings(
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     /** 电视环境模式右上角是否显示时钟。 */
     val tvAmbientClock: Boolean = true,
-    /** 电视播放页数字键 1–4 打开队列、音质、评论、音源右侧面板；默认开。 */
+    /** 电视播放页数字键按控制条右侧可见按钮的顺序触发；默认开。 */
     val tvPlayerDigitShortcuts: Boolean = true,
+    val tvDock: TvDockPrefs = TvDockPrefs(),
     val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
     val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
     /** 折叠屏桌面姿态播放页的上半屏：默认歌词。 */

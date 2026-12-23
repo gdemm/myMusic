@@ -141,6 +141,7 @@ import com.github.mytv.music.ui.local.rememberLocalDisplay
 import com.github.mytv.music.ui.local.rememberLocalUnplayableHost
 import com.github.mytv.music.ui.components.distinctKeys
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import com.github.mytv.music.ui.poster.CollectionPosterOps
@@ -494,7 +495,7 @@ fun LocalPlaylistScreen(
                 val name = nameDraft.trim()
                 if (playlist != null && name.isNotBlank() && name != playlist.name) actions.renamePlaylist(playlistId, name)
             }),
-            modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         )
     }
     val deleteButton: @Composable () -> Unit = {
@@ -1136,11 +1137,12 @@ private fun PlaylistMoreMenu(
     onPosterView: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) {
+        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.MoreVert, "歌单更多操作")
         }
-        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
             // 操作行放不下、收进来的
             onAdd?.let { add ->
                 DropdownMenuItem(
@@ -1302,7 +1304,7 @@ internal fun AddTracksSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(field),
+                modifier = Modifier.fillMaxWidth().focusRequester(field).tvFieldFocusExit(),
                 singleLine = true,
                 placeholder = { Text("歌曲名或歌手") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -29,7 +30,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.WindowInfoTracker
+import com.github.mytv.music.data.RemoteShortcutAction
 import com.github.mytv.music.playback.ScreensaverState
+import com.github.mytv.music.ui.RemoteShortcutKeyHandler
 import com.github.mytv.music.ui.components.Fold
 import com.github.mytv.music.ui.components.LocalWindowFold
 import com.github.mytv.music.ui.components.toFold
@@ -51,6 +54,9 @@ import com.github.mytv.music.ui.theme.wallpaperSeed
 class MainActivity : ComponentActivity() {
     private val model get() = (application as com.github.mytv.music.MyMusicApp).musicViewModel
     private val handler = Handler(Looper.getMainLooper())
+    private val remoteShortcutKeys = RemoteShortcutKeyHandler { action ->
+        if (action == RemoteShortcutAction.Exit) finish() else model.runRemoteShortcut(action)
+    }
     private val fold = MutableStateFlow<Fold?>(null)
 
     /**
@@ -68,8 +74,9 @@ class MainActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { !model.settingsReady.value }
         // 启动主题换成 Theme.MyMusic 后窗口底色回到系统默认，先垫成启动屏同色；设置就绪后按真实主题刷新（见 setContent）
         window.setBackgroundDrawable(ColorDrawable(getColor(R.color.splash_surface)))
-        // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页
-        model.onUiLaunched(fresh = savedInstanceState == null)
+        // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页。
+        // 从桌面图标进来（ACTION_MAIN）才算「启动」：通知栏、小组件、打开文件不按启动时自动播放处理进程还活着的那份队列
+        model.onUiLaunched(fresh = savedInstanceState == null, fromLauncher = intent?.action == Intent.ACTION_MAIN)
         if (savedInstanceState == null) {
             openWidgetTarget(intent)
             openExternalFile(intent)
@@ -166,6 +173,18 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     }
 
+    /**
+     * 遥控器快捷指令在 Compose 之前拦按键：命中的键整个吃掉，没绑定的照常交给界面和系统。
+     * 只在电视布局下生效；设置页里的按键捕获对话框是独立窗口，按键不会经过这里。
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val bindings = model.remoteShortcuts.value
+        if (bindings.isNotEmpty() && model.remoteShortcutKeysEnabled() && remoteShortcutKeys.handle(event, bindings)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -201,25 +220,29 @@ class MainActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // 开着后台播放：先把音频焦点放开，免得桌面小窗视频一抢焦点播放器就自己停了
+        if (!isChangingConfigurations) model.onUserLeaving()
         pauseOnLeave(resumeOnReturn = true)
     }
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) model.onUserLeaving()
         // 电视根页面连按两次返回是 finish()：activity 直接结束，不算「用户离开」，onUserLeaveHint 不会来。
-        // 退出应用是用户明确要停，回前台不接着放
+        // 双击返回的退出弹窗已在 ViewModel 记录本次选择；未选择后台播放时沿用原暂停退出。
         if (isFinishing) pauseOnLeave(resumeOnReturn = false)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(leaveGuard)
+        remoteShortcutKeys.cancel()
         super.onDestroy()
     }
 
     private fun pauseOnLeave(resumeOnReturn: Boolean) {
         // 旋转等配置变更只是重建 activity，人还在应用里
         if (isChangingConfigurations) return
-        // 退出应用是用户明确要停，回前台不接着放：屏保在不在盖着都停
+        // 无后台许可的 finish 回前台不续播：屏保在不在盖着都按退出处理
         if (!resumeOnReturn) {
             handler.removeCallbacks(leaveGuard)
             model.onAppBackgrounded(false)
