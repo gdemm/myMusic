@@ -841,9 +841,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         transport("next")
     }
 
-    fun blockArtist(song: Song) {
-        viewModelScope.launch { app.blocklist.blockArtist(song) }
-        message("已屏蔽歌手 ${song.artist}，不再推荐")
+    fun blockArtist(name: String) {
+        viewModelScope.launch { app.blocklist.blockArtist(name) }
+        message("已屏蔽歌手 $name，不再推荐")
         transport("next")
     }
     /** 汽水音乐「天天送会员」：服务端的任务状态和免费 VIP 领取。 */

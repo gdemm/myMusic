@@ -47,11 +47,11 @@ class BlocklistStore(context: Context) {
         }
     }
 
-    suspend fun blockArtist(song: Song) {
-        val names = Blocklist.splitNames(song.artist).map { Blocklist.norm(it) }
-        if (names.isEmpty()) return
+    suspend fun blockArtist(name: String) {
+        val key = Blocklist.norm(name)
+        if (key.isEmpty()) return
         dataStore.edit { values ->
-            values[artistsKey] = (values[artistsKey] ?: emptySet()) + names
+            values[artistsKey] = (values[artistsKey] ?: emptySet()) + key
         }
     }
 }

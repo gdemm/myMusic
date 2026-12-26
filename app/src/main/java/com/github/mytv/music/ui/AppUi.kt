@@ -276,7 +276,7 @@ class MusicActions(private val model: MusicViewModel) {
     internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
     fun download(song: Song) = model.download(song)
     fun blockSong(song: Song) = model.blockSong(song)
-    fun blockArtist(song: Song) = model.blockArtist(song)
+    fun blockArtist(name: String) = model.blockArtist(name)
     fun saveCover(song: Song) = model.saveCover(song)
     /** 多选批量：把选中歌曲的封面都存进相册。 */
     fun saveCovers(songs: List<Song>) = model.saveCovers(songs)

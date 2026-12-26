@@ -1099,8 +1099,8 @@ internal fun MoreMenu(
                 }
             }
             DropdownMenuItem(text = { Text("屏蔽这首歌") }, leadingIcon = { Icon(Icons.Filled.Block, null) }, onClick = { open = false; actions.blockSong(song) }, modifier = itemModifier)
-            if (song.artist.isNotBlank()) {
-                DropdownMenuItem(text = { Text("屏蔽歌手：${song.artist}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Filled.Block, null) }, onClick = { open = false; actions.blockArtist(song) }, modifier = itemModifier)
+            splitArtistNames(song.artist).forEach { name ->
+                DropdownMenuItem(text = { Text("屏蔽歌手：$name", maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Filled.Block, null) }, onClick = { open = false; actions.blockArtist(name) }, modifier = itemModifier)
             }
             DropdownMenuItem(text = { Text("下载到本机") }, leadingIcon = { Icon(Icons.Filled.Download, null) }, onClick = { open = false; actions.download(song) }, modifier = itemModifier)
             // 补封面：只给有封面地址的歌显示，没下载时点了会提示先下载
