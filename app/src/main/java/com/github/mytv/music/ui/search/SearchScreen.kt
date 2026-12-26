@@ -82,6 +82,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.backGestureProgress
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -141,6 +142,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.widget.SearchRequest
@@ -153,6 +155,8 @@ import com.github.mytv.music.aggregate.ProviderSearchState
 import com.github.mytv.music.aggregate.ProviderStatus
 import com.github.mytv.music.aggregate.SearchStatus
 import com.github.mytv.music.aggregate.availabilityOf
+import com.github.mytv.music.data.INTERFACE_SCALE_DEFAULT
+import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.SearchKind
@@ -236,6 +240,8 @@ private class SearchCtx(
     val error: State<String>,
     val myHits: State<List<PlaylistSongHit>>,
     val history: State<List<String>>,
+    val suggestions: State<List<String>>,
+    val hotKeywords: State<List<String>>,
     val providers: State<List<ProviderInfo>>,
     val aggregation: State<AggregationSettings>,
     val cookies: State<Map<String, String>>,
@@ -247,6 +253,7 @@ private class SearchCtx(
     val actions: MusicActions,
     val openSettings: () -> Unit,
     val submit: (String) -> Unit,
+    val loadHotKeywords: () -> Unit,
     val removeHistory: (String) -> Unit,
     val clearHistory: () -> Unit,
     val openActions: (CanonicalTrack) -> Unit,
@@ -276,6 +283,7 @@ private fun buildSearchCtx(
     removeHistory: (String) -> Unit,
     clearHistory: () -> Unit,
     openActions: (CanonicalTrack) -> Unit,
+    loadHotKeywords: () -> Unit = {},
 ): SearchCtx = SearchCtx(
     query = derivedStateOf { searchState.value.query },
     submittedQuery = derivedStateOf { searchState.value.submittedQuery },
@@ -292,6 +300,8 @@ private fun buildSearchCtx(
     error = derivedStateOf { searchState.value.error },
     myHits = derivedStateOf { searchState.value.myPlaylistHits },
     history = derivedStateOf { appState.value.searchHistory },
+    suggestions = derivedStateOf { searchState.value.suggestions },
+    hotKeywords = derivedStateOf { searchState.value.hotKeywords },
     providers = derivedStateOf { appState.value.providers },
     aggregation = derivedStateOf { appState.value.aggregation },
     cookies = derivedStateOf { appState.value.cookies },
@@ -303,6 +313,7 @@ private fun buildSearchCtx(
     actions = actions,
     openSettings = openSettings,
     submit = submit,
+    loadHotKeywords = loadHotKeywords,
     removeHistory = removeHistory,
     clearHistory = clearHistory,
     openActions = openActions,
@@ -332,6 +343,8 @@ fun SearchScreen(
     val snackbar = LocalAppSnackbar.current
     val scope = rememberCoroutineScope()
     val editing = rememberSaveable { mutableStateOf(false) }
+    // 电视从结果按返回退到搜索首页（不是点搜索词进来改字）：这时再按返回是退出，不再回结果
+    val leftResults = rememberSaveable { mutableStateOf(false) }
     val actionTrack = remember { mutableStateOf<CanonicalTrack?>(null) }
     val showHome = search.landing || editing.value
 
@@ -376,15 +389,30 @@ fun SearchScreen(
                     } else {
                         actions.submitSearch(text)
                         editing.value = false
+                        leftResults.value = false
                     }
                 }
             },
             removeHistory = { item -> undoable("已删除“$item”") { actions.removeHistory(item) } },
             clearHistory = { undoable("已清除搜索记录") { actions.clearHistory() } },
             openActions = { actionTrack.value = it },
+            loadHotKeywords = actions::loadHotSearchKeywords,
         )
     }
-    val onEdit: (Boolean) -> Unit = remember(editing) { { editing.value = it } }
+    val onEdit: (Boolean) -> Unit = remember(editing, leftResults) {
+        {
+            editing.value = it
+            leftResults.value = false
+        }
+    }
+    // 手机面板替电视提交的搜索不经过上面的 submit：停在输入首页时也要收起输入，否则只换了搜索词、看不到结果
+    val seenSubmission = rememberSaveable { mutableIntStateOf(search.submission) }
+    LaunchedEffect(search.submission) {
+        if (search.submission == seenSubmission.intValue) return@LaunchedEffect
+        seenSubmission.intValue = search.submission
+        editing.value = false
+        leftResults.value = false
+    }
 
     val context = LocalContext.current
     val recognitionPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -421,13 +449,19 @@ fun SearchScreen(
         }
     }
 
-    // 编辑态返回：手势过程中首页内容跟手淡出上移，松手才收起编辑、回到结果
+    // 编辑态返回：手势过程中首页内容跟手淡出上移，松手才收起编辑、回到结果；电视在结果上返回则退到搜索首页
     var editingBack by remember { mutableFloatStateOf(0f) }
-    PredictiveBackHandler(enabled = editing.value && !ctx.landing) { events ->
+    val backTarget = searchBackTarget(window.isTv, search.landing, editing.value, leftResults.value)
+    PredictiveBackHandler(enabled = backTarget != null) { events ->
         try {
-            events.collect { event -> editingBack = event.progress }
-            editing.value = false
-            focusManager.clearFocus()
+            events.collect { event -> editingBack = backGestureProgress(event.progress) }
+            if (backTarget == SearchBackTarget.Home) {
+                leftResults.value = true
+                editing.value = true
+            } else {
+                editing.value = false
+                focusManager.clearFocus()
+            }
         } catch (_: CancellationException) {
         } finally {
             editingBack = 0f
@@ -754,6 +788,7 @@ private fun HomeContent(ctx: SearchCtx, modifier: Modifier, readClipboard: Boole
     var dismissedClip by rememberSaveable { mutableStateOf("") }
     val query = ctx.query.value.trim()
     val typedLink = query.takeIf { it.isNotEmpty() && ctx.actions.isLink(it) }
+    LaunchedEffect(Unit) { ctx.loadHotKeywords() }
     Column(modifier) {
         when {
             typedLink != null -> LinkCard(
@@ -777,6 +812,7 @@ private fun HomeContent(ctx: SearchCtx, modifier: Modifier, readClipboard: Boole
         if (query.isNotEmpty() && typedLink == null) {
             Suggestions(ctx, query)
         }
+        if (query.isEmpty()) HotSearchSection(ctx, big)
         HistorySection(ctx, big)
         PlatformsNote(ctx)
     }
@@ -834,13 +870,19 @@ private fun LinkCard(title: String, url: String, busy: Boolean, onParse: () -> U
     }
 }
 
-/** 联想：只用本机搜索记录匹配，不额外请求平台。 */
+/** 联想：本机搜索记录 + 已启用平台返回的候选词；记不全歌名时点一条直接搜。 */
 @Composable
 private fun Suggestions(ctx: SearchCtx, query: String) {
     val matches = ctx.history.value
         .filter { it != query && it.contains(query, ignoreCase = true) }
         .take(5)
-    val rows = listOf(query) + matches
+    val known = matches.mapTo(mutableSetOf()) { it.lowercase() }
+    known += query.lowercase()
+    val remote = ctx.suggestions.value
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && known.add(it.lowercase()) }
+        .take(8)
+    val rows = listOf(query) + matches + remote
     SectionLabel("联想")
     Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
         rows.forEachIndexed { index, text ->
@@ -858,7 +900,7 @@ private fun Suggestions(ctx: SearchCtx, query: String) {
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Icon(
-                    if (index == 0) Icons.Filled.Search else Icons.Filled.History,
+                    if (index in 1..matches.size) Icons.Filled.History else Icons.Filled.Search,
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -872,6 +914,48 @@ private fun Suggestions(ctx: SearchCtx, query: String) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HotSearchSection(ctx: SearchCtx, big: Boolean) {
+    val hot = ctx.hotKeywords.value
+    if (hot.isEmpty()) return
+    SectionLabel("热门搜索")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        hot.forEachIndexed { index, word ->
+            HotKeywordChip(rank = index + 1, text = word, big = big, onClick = { ctx.submit(word) })
+        }
+    }
+}
+
+@Composable
+private fun HotKeywordChip(rank: Int, text: String, big: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(if (big) 16.dp else 12.dp)
+    Row(
+        Modifier
+            .heightIn(min = if (big) 56.dp else 40.dp)
+            .tvFocusRing(shape)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            rank.toString(),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (rank <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text,
+            Modifier.widthIn(max = 220.dp),
+            style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1201,16 +1285,18 @@ private fun TvMyPlaylistResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWi
         }
     }
     Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(TvLeft)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            MyPlaylistSummary(ctx)
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(TvLeft)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                MyPlaylistSummary(ctx)
+            }
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight(),
@@ -2267,14 +2353,38 @@ private fun TvSearch(
     sidePanel: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val window = LocalAppWindow.current
+    val interfaceScale = LocalAppearance.current.interfaceScale
     BoxWithConstraints(Modifier.fillMaxSize().padding(start = 28.dp, end = window.gutter, top = 32.dp)) {
         when {
             showHome -> TvSearchHome(ctx, sidePanel)
-            ctx.kind.value == SearchKind.Song -> TvSongResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
-            ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
+            ctx.kind.value == SearchKind.Song -> TvSongResults(
+                ctx,
+                onEdit,
+                rowWidth = maxWidth - unscaledDp(TvLeft, interfaceScale) - 32.dp,
+            )
+            ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(
+                ctx,
+                onEdit,
+                rowWidth = maxWidth - unscaledDp(TvLeft, interfaceScale) - 32.dp,
+            )
             else -> TvCollectionResults(ctx, onEdit)
         }
     }
+}
+
+/**
+ * 电视搜索输入区不跟着「页面缩放」变：输入框、屏幕键盘和查询条的物理大小固定，
+ * 比例调大调小都按原始字号清晰渲染，不会出现文字缩小、按钮大小对不上的情况。
+ */
+@Composable
+private fun FixedSearchScale(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val interfaceScale = LocalAppearance.current.interfaceScale
+    val fixed = remember(density, interfaceScale) {
+        val scale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE).toFloat() / INTERFACE_SCALE_DEFAULT
+        if (scale == 1f) density else Density(density.density / scale, density.fontScale)
+    }
+    CompositionLocalProvider(LocalDensity provides fixed, content = content)
 }
 
 /**
@@ -2290,32 +2400,34 @@ private fun TvSearchHome(ctx: SearchCtx, sidePanel: (@Composable (Modifier) -> U
     }
     val query = ctx.query.value
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(320.dp)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            SearchField(
-                value = query,
-                onValueChange = ctx.actions::setSearchQuery,
-                onSubmit = { ctx.submit(query) },
-                onVoiceResult = { text -> ctx.submit(text) },
-                onClear = null,
-                onBack = null,
-                focusRequester = fieldFocus,
-                onFocused = {},
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(14.dp))
-            TvKeyboard(
-                query = query,
-                onQueryChange = ctx.actions::setSearchQuery,
-                onSubmit = { ctx.submit(query) },
-                onVoiceResult = { text -> ctx.submit(text) },
-                firstKey = firstKey,
-            )
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(320.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                SearchField(
+                    value = query,
+                    onValueChange = ctx.actions::setSearchQuery,
+                    onSubmit = { ctx.submit(query) },
+                    onVoiceResult = { text -> ctx.submit(text) },
+                    onClear = null,
+                    onBack = null,
+                    focusRequester = fieldFocus,
+                    onFocused = {},
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                TvKeyboard(
+                    query = query,
+                    onQueryChange = ctx.actions::setSearchQuery,
+                    onSubmit = { ctx.submit(query) },
+                    onVoiceResult = { text -> ctx.submit(text) },
+                    firstKey = firstKey,
+                )
+            }
         }
         Column(
             Modifier
@@ -2457,27 +2569,29 @@ private fun TvSongResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWidth: D
     }
     val showSkeleton = rememberDelayed(groups.isEmpty() && ctx.loading.value)
     Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(TvLeft)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            when {
-                groups.isNotEmpty() -> BestMatchCard(
-                    ctx,
-                    groups.first(),
-                    vertical = true,
-                    modifier = Modifier.focusRequester(bestFocus),
-                    focusRequester = if (groups.size == 1) target else null,
-                )
-                showSkeleton -> BestSkeleton(vertical = true)
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(TvLeft)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                when {
+                    groups.isNotEmpty() -> BestMatchCard(
+                        ctx,
+                        groups.first(),
+                        vertical = true,
+                        modifier = Modifier.focusRequester(bestFocus),
+                        focusRequester = if (groups.size == 1) target else null,
+                    )
+                    showSkeleton -> BestSkeleton(vertical = true)
+                }
+                // 重试后失败卡片会被状态条替换，先把焦点交给上面的最佳匹配，免得跟着卡片一起丢
+                StatusArea(ctx, beforeRetry = { runCatching { bestFocus.requestFocus() } })
             }
-            // 重试后失败卡片会被状态条替换，先把焦点交给上面的最佳匹配，免得跟着卡片一起丢
-            StatusArea(ctx, beforeRetry = { runCatching { bestFocus.requestFocus() } })
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight(),
@@ -2542,7 +2656,11 @@ private fun TvCollectionResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit) {
             .padding(bottom = 48.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) {
+                FixedSearchScale {
+                    TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
             KindToggle(ctx, Modifier.width(360.dp))
         }
         Spacer(Modifier.height(8.dp))
@@ -2678,6 +2796,18 @@ internal fun SearchResultsTestHost(
 }
 
 /* ======================== 工具 ======================== */
+
+internal enum class SearchBackTarget { Results, Home }
+
+/**
+ * 搜索页里返回键去哪：点搜索词进来改字的回到结果；电视在结果上先退到搜索首页（#169），
+ * 退到首页后再按一次才轮到入口的退出框。返回 null 表示搜索页自己不处理。
+ */
+internal fun searchBackTarget(isTv: Boolean, landing: Boolean, editing: Boolean, leftResults: Boolean): SearchBackTarget? = when {
+    landing -> null
+    editing -> if (leftResults) null else SearchBackTarget.Results
+    else -> if (isTv) SearchBackTarget.Home else null
+}
 
 /** 电视遥控器菜单键打开歌曲操作。 */
 private fun Modifier.onMenuKey(action: () -> Unit): Modifier = onPreviewKeyEvent { event ->

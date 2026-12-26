@@ -72,6 +72,7 @@ import com.github.mytv.music.ui.theme.isTelevision
 import com.github.mytv.music.ui.AddToPlaylistSheet
 import com.github.mytv.music.ui.defaultPlaylistGroup
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.github.mytv.music.ui.artist.splitArtistNames
 import com.github.mytv.music.ui.charts.CommentsSheet
 import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.backGestureProgress
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -245,7 +247,7 @@ fun PlayerScreen(
         // 桌面姿态上半屏本来就放歌词时，歌词视图和平常一个样子，返回键直接收起播放页
         val lyricsView = lyricsMode && !(tabletop && state.tabletopTop == TabletopTop.Lyrics)
         try {
-            events.collect { if (!lyricsView && !hideControls) backProgress = it.progress }
+            events.collect { if (!lyricsView && !hideControls) backProgress = backGestureProgress(it.progress) }
             when {
                 hideControls -> idle.sleep()
                 lyricsView -> lyricsMode = false
@@ -1095,6 +1097,10 @@ internal fun MoreMenu(
                         modifier = itemModifier,
                     )
                 }
+            }
+            DropdownMenuItem(text = { Text("屏蔽这首歌") }, leadingIcon = { Icon(Icons.Filled.Block, null) }, onClick = { open = false; actions.blockSong(song) }, modifier = itemModifier)
+            if (song.artist.isNotBlank()) {
+                DropdownMenuItem(text = { Text("屏蔽歌手：${song.artist}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { Icon(Icons.Filled.Block, null) }, onClick = { open = false; actions.blockArtist(song) }, modifier = itemModifier)
             }
             DropdownMenuItem(text = { Text("下载到本机") }, leadingIcon = { Icon(Icons.Filled.Download, null) }, onClick = { open = false; actions.download(song) }, modifier = itemModifier)
             // 补封面：只给有封面地址的歌显示，没下载时点了会提示先下载

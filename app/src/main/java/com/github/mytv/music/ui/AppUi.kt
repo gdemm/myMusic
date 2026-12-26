@@ -193,6 +193,7 @@ class MusicActions(private val model: MusicViewModel) {
     suspend fun coverSeed(url: String): Int? = model.coverSeed(url)
 
     fun setSearchQuery(value: String) = model.setSearchQuery(value)
+    fun loadHotSearchKeywords() = model.loadHotSearchKeywords()
     fun submitSearch(value: String) = model.submitSearch(value)
     fun setSearchKind(kind: SearchKind) = model.setSearchKind(kind)
     fun clearSearch() = model.clearSearch()
@@ -274,6 +275,8 @@ class MusicActions(private val model: MusicViewModel) {
     ) = model.saveFavoriteSync(providerId, mode, playlist, cookie)
     internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
     fun download(song: Song) = model.download(song)
+    fun blockSong(song: Song) = model.blockSong(song)
+    fun blockArtist(song: Song) = model.blockArtist(song)
     fun saveCover(song: Song) = model.saveCover(song)
     /** 多选批量：把选中歌曲的封面都存进相册。 */
     fun saveCovers(songs: List<Song>) = model.saveCovers(songs)
@@ -387,6 +390,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setTvNowPlaying(value: com.github.mytv.music.data.TvNowPlaying) = model.setTvNowPlaying(value)
     fun setKeepScreenOn(value: Boolean) = model.setKeepScreenOn(value)
     fun setTvBackgroundPlay(value: Boolean) = model.setTvBackgroundPlay(value)
+    fun setTvQrCorner(value: com.github.mytv.music.data.TvQrCorner) = model.setTvQrCorner(value)
     fun setRhythmOffset(value: Int) = model.setRhythmOffset(value)
     fun setRhythmDebug(value: Boolean) = model.setRhythmDebug(value)
     fun setPosterPrefs(transform: (com.github.mytv.music.data.PosterPrefs) -> com.github.mytv.music.data.PosterPrefs) =

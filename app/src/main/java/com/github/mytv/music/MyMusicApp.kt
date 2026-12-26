@@ -13,6 +13,7 @@ import androidx.work.Configuration
 import com.github.mytv.music.data.AppDatabase
 import com.github.mytv.music.data.AccountProfileStore
 import com.github.mytv.music.data.ListenTaskStore
+import com.github.mytv.music.data.BlocklistStore
 import com.github.mytv.music.data.MusicRepository
 import com.github.mytv.music.data.SettingsStore
 import com.github.mytv.music.data.lx.LxSources
@@ -37,6 +38,7 @@ import com.github.mytv.music.playback.AppleSession
 import com.github.mytv.music.playback.BilibiliCdnFactory
 import com.github.mytv.music.playback.playbackDefaultDataSourceFactory
 import com.github.mytv.music.playback.EqualizerController
+import com.github.mytv.music.playback.FlymeStatusBarLyrics
 import com.github.mytv.music.playback.QueueStore
 import com.github.mytv.music.playback.RhythmAnalyzer
 import com.github.mytv.music.playback.ScreensaverState
@@ -93,11 +95,13 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
     lateinit var queueStore: QueueStore
     /** 「天天听歌」福利中心：听歌时长、任务领取和 VIP 天数，只存本机。 */
     lateinit var listenTasks: ListenTaskStore
+    lateinit var blocklist: BlocklistStore
     /** 平台账号资料（头像、昵称、会员等级）的本机缓存，见 AccountProfileStore。 */
     lateinit var accountProfiles: AccountProfileStore
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val sleepTimer by lazy { SleepTimer(appScope) }
+    internal val flymeStatusBarLyrics by lazy { FlymeStatusBarLyrics(this) }
     /** 网易云盘、QQ 云盘、WebDAV 三种云端（本地歌的云端副本）；WebDAV 用同步里配好的账号。 */
     val cloud by lazy { com.github.mytv.music.data.cloud.CloudHub(settings, sync.webDavAccounts, appScope) }
 
@@ -293,6 +297,7 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         AppLog.captureHeader(this)
         queueStore = QueueStore(this)
         listenTasks = ListenTaskStore(this)
+        blocklist = BlocklistStore(this)
         accountProfiles = AccountProfileStore(this)
         // 播放上报：开关、落盘的设备指纹、平台 Cookie 都从设置里来，
         // 和签名器一样改设置即时生效，不需要重启

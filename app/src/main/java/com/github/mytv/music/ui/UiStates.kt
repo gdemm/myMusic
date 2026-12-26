@@ -136,6 +136,8 @@ data class PlaylistsUiState(
 data class SearchUiState(
     val query: String = "",
     val submittedQuery: String = "",
+    /** 每提交一次搜索加一：手机面板替电视提交时，搜索页据此收起输入、露出结果（同一个词再搜一次也算）。 */
+    val submission: Int = 0,
     val kind: SearchKind = SearchKind.Song,
     val aggregateGroups: List<CanonicalTrack> = emptyList(),
     val aggregateCollections: List<CanonicalCollection> = emptyList(),
@@ -149,6 +151,10 @@ data class SearchUiState(
     val error: String = "",
     /** [SearchKind.MyPlaylists] 的结果：全歌单并集里找过的歌，带它所在的歌单名。 */
     val myPlaylistHits: List<PlaylistSongHit> = emptyList(),
+    /** 输入中的平台候选词（联想）；提交或清空后清掉。 */
+    val suggestions: List<String> = emptyList(),
+    /** 搜索首页的热门搜索词；加载一次后在进程内复用。 */
+    val hotKeywords: List<String> = emptyList(),
 ) {
     val hasQuery: Boolean get() = submittedQuery.isNotBlank()
     val landing: Boolean get() = submittedQuery.isBlank()
