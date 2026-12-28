@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,8 +33,8 @@ import com.github.mytv.music.ui.components.SegmentedGroup
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
-    onLicenses: () -> Unit,
-    onPrivacy: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onLicenses: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onPrivacy: () -> Unit = {},
     embedded: Boolean = false,
 ) {
     SettingsPage(
@@ -52,26 +50,10 @@ fun AboutScreen(
                 ListRow(
                     title = "检查更新",
                     index = 0,
-                    count = 3,
+                    count = 1,
                     onClick = checkUpdate,
                     icon = Icons.Filled.SystemUpdate,
                     summary = "有新版时应用内下载安装",
-                )
-                ListRow(
-                    title = "隐私说明",
-                    index = 1,
-                    count = 3,
-                    onClick = onPrivacy,
-                    icon = Icons.Filled.PrivacyTip,
-                    summary = "哪些数据留在本机，哪些会离开",
-                )
-                ListRow(
-                    title = "开源许可",
-                    index = 2,
-                    count = 3,
-                    onClick = onLicenses,
-                    icon = Icons.Filled.Code,
-                    summary = "AGPL-3.0 · music-lib、Folia 模组、Rush、AMLL 与第三方依赖",
                 )
             }
         }
@@ -82,7 +64,7 @@ fun AboutScreen(
         }
         item(key = "footer", contentType = "footer") {
             Text(
-                "平台层 music-lib / 7cc4467b\n学习项目，请遵守各音乐平台服务条款。",
+                "AGPL-3.0 · 学习项目，请遵守各音乐平台服务条款。",
                 Modifier.fillMaxWidth().padding(top = 16.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
