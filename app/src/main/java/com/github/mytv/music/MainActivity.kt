@@ -40,6 +40,7 @@ import com.github.mytv.music.ui.components.toFold
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.github.mytv.music.ui.MyMusicApp
+import com.github.mytv.music.ui.UpdateDialogHost
 import com.github.mytv.music.widget.ChartWidgetWorker
 import com.github.mytv.music.widget.WidgetLinks
 import com.github.mytv.music.ui.components.LocalDarkBarsRequests
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
                     LocalDarkBarsRequests provides darkBars,
                     LocalKeepScreenOnRequests provides keepOnRequests,
                     LocalWindowFold provides fold,
-                ) { MyMusicApp(model) }
+                ) { MyMusicApp(model); UpdateDialogHost() }
             }
         }
     }

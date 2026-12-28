@@ -26,10 +26,12 @@ import androidx.compose.ui.unit.dp
 import com.github.mytv.music.BuildConfig
 import com.github.mytv.music.R
 import com.github.mytv.music.ui.InfoNote
+import com.github.mytv.music.ui.rememberManualUpdateCheck
+import androidx.compose.material.icons.filled.SystemUpdate
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.SegmentedGroup
 
-/** 关于：版本、隐私说明与开源许可。fork 版不带软件内更新与上游链接。 */
+/** 关于：版本、检查更新（查自己的 xibu 镜像）、隐私说明与开源许可。fork 版不带上游链接。 */
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
@@ -45,19 +47,28 @@ fun AboutScreen(
     ) {
         item(key = "head", contentType = "appHeader") { AppHeader() }
         item(key = "rows", contentType = "settingsGroup") {
+            val checkUpdate = rememberManualUpdateCheck()
             SegmentedGroup(Modifier.padding(top = 12.dp)) {
                 ListRow(
-                    title = "隐私说明",
+                    title = "检查更新",
                     index = 0,
-                    count = 2,
+                    count = 3,
+                    onClick = checkUpdate,
+                    icon = Icons.Filled.SystemUpdate,
+                    summary = "有新版时应用内下载安装",
+                )
+                ListRow(
+                    title = "隐私说明",
+                    index = 1,
+                    count = 3,
                     onClick = onPrivacy,
                     icon = Icons.Filled.PrivacyTip,
                     summary = "哪些数据留在本机，哪些会离开",
                 )
                 ListRow(
                     title = "开源许可",
-                    index = 1,
-                    count = 2,
+                    index = 2,
+                    count = 3,
                     onClick = onLicenses,
                     icon = Icons.Filled.Code,
                     summary = "AGPL-3.0 · music-lib、Folia 模组、Rush、AMLL 与第三方依赖",
