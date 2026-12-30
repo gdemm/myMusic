@@ -97,7 +97,8 @@ object AppUpdater {
 
     fun canInstall(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            context.packageManager.canRequestPackageInstalls()
+            runCatching { context.packageManager.canRequestPackageInstalls() }
+                .getOrDefault(false)
 
     /** 未授权「安装未知应用」时跳系统设置页授权，回来再点一次即可安装。 */
     fun requestInstallPermission(context: Context) {
@@ -106,7 +107,17 @@ object AppUpdater {
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:${context.packageName}"),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            // 个别 ROM 没有这个设置页，退到应用详情页让用户手动找权限
+            runCatching { context.startActivity(intent) }.onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
         }
     }
 
@@ -121,6 +132,14 @@ object AppUpdater {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        // 安装器拉不起来时退到浏览器打开镜像链接，绝不让更新流程崩掉 App
+        runCatching { context.startActivity(intent) }.onFailure {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(LATEST_URL.removeSuffix("latest.json")))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
     }
 }

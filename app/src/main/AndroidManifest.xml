@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 普通签名应用不会被授予；Android 12+ 真正采纳无确认安装仍要求本应用是 installer of record。 -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- fork 应用内更新：canRequestPackageInstalls() 在未声明此权限时直接抛
+         SecurityException（bf 手机 1.2.16 实测崩溃），声明后才能查/申请「安装未知应用」 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 本地音乐读系统媒体库：Android 13 起只要音频这一项；更早的系统用读存储，13 起不再申请它。
