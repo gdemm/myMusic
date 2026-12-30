@@ -25,9 +25,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +35,6 @@ import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -92,40 +92,44 @@ fun PlayPauseButton(
         MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "playScale",
     )
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .size(size.touchTarget)
-            .tvFocusRing(CircleShape)
-            .semantics {
-                role = Role.Button
-                contentDescription = if (playing) "暂停" else "播放"
-                stateDescription = if (playing) "正在播放" else "已暂停"
-            },
-        shape = CircleShape,
-        color = Color.Transparent,
-        contentColor = contentColor,
-        interactionSource = interaction,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(size.diameter)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        shape = CircleShape
-                        clip = true
+    TvFocusFill { fill ->
+        Surface(
+            onClick = onClick,
+            modifier = modifier
+                .size(size.touchTarget)
+                .tvFocusRing(CircleShape)
+                .then(fill.observe)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (playing) "暂停" else "播放"
+                    stateDescription = if (playing) "正在播放" else "已暂停"
+                },
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = if (fill.focused) MaterialTheme.colorScheme.onSurface else contentColor,
+            interactionSource = interaction,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(size.diameter)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            shape = CircleShape
+                            clip = true
+                        }
+                        // 焦点底色只铺可见的圆，不铺外面补触控区的那一圈
+                        .background(if (fill.focused) MaterialTheme.colorScheme.surface else containerColor, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Crossfade(playing, label = "playIcon") { isPlaying ->
+                        Icon(
+                            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(size.icon),
+                        )
                     }
-                    .background(containerColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Crossfade(playing, label = "playIcon") { isPlaying ->
-                    Icon(
-                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(size.icon),
-                    )
                 }
             }
         }
@@ -186,6 +190,11 @@ fun <T> ConnectedToggleGroup(
     ) {
         options.forEachIndexed { index, option ->
             val checked = option == selected
+            val shapes = when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
             ToggleButton(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
@@ -194,13 +203,9 @@ fun <T> ConnectedToggleGroup(
                     .weight(1f)
                     .height(48.dp)
                     .then(if (checked && selectedFocus != null) Modifier.focusRequester(selectedFocus) else Modifier)
-                    .tvFocusRing()
+                    .tvFocusRing(if (checked) shapes.checkedShape else shapes.shape, scale = ConnectedFocusScale)
                     .semantics { role = Role.RadioButton },
-                shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
+                shapes = shapes,
                 contentPadding = padding,
             ) {
                 ToggleLeading(icon?.invoke(option), progress?.invoke(option))
@@ -235,6 +240,7 @@ private fun <T> WrapToggleGroup(
     ) {
         options.forEach { option ->
             val checked = option == selected
+            val shapes = ToggleButtonDefaults.shapesFor(ButtonDefaults.MinHeight)
             ToggleButton(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
@@ -242,8 +248,9 @@ private fun <T> WrapToggleGroup(
                 modifier = Modifier
                     .height(48.dp)
                     .then(if (checked && selectedFocus != null) Modifier.focusRequester(selectedFocus) else Modifier)
-                    .tvFocusRing()
+                    .tvFocusRing(if (checked) shapes.checkedShape else shapes.shape)
                     .semantics { role = Role.RadioButton },
+                shapes = shapes,
                 contentPadding = if (compact) CompactTogglePadding else ToggleButtonDefaults.ContentPadding,
             ) {
                 ToggleLeading(icon?.invoke(option), progress?.invoke(option))
@@ -271,6 +278,9 @@ private fun ToggleLeading(icon: ImageVector?, progress: Float?) {
     }
 }
 
+/** 连接式按钮只隔 2dp，放大多了焦点框会被后画的相邻按钮盖掉一边。 */
+internal const val ConnectedFocusScale = 1.02f
+
 private val CompactTogglePadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
 
 private fun PaddingValues.horizontalPx(): Dp = calculateLeftPadding(LayoutDirection.Ltr) + calculateRightPadding(LayoutDirection.Ltr)
@@ -291,6 +301,17 @@ internal fun toggleGroupMinWidth(
 }
 
 internal val TOGGLE_ICON_WIDTH = 18.dp + 6.dp
+
+/** Split button 两半的焦点框形状，和按钮自己的圆角一致：左半外侧满圆角、内侧小圆角，右半反过来，展开时变成满圆角。 */
+@Composable
+internal fun splitLeadingFocusShape(): Shape =
+    SplitButtonDefaults.leadingButtonShapesFor(SplitButtonDefaults.SmallContainerHeight).shape
+
+@Composable
+internal fun splitTrailingFocusShape(expanded: Boolean): Shape {
+    val shapes = SplitButtonDefaults.trailingButtonShapesFor(SplitButtonDefaults.SmallContainerHeight)
+    return shapes.checkedShape.takeIf { expanded } ?: shapes.shape
+}
 
 /**
  * 歌单 / 榜单的主操作：Split button。左侧“播放全部”，右侧展开随机播放、加入队列、存到本地歌单。
@@ -313,7 +334,7 @@ fun PlayAllSplitButton(
     SplitButtonLayout(
         modifier = modifier,
         leadingButton = {
-            SplitButtonDefaults.LeadingButton(onClick = onPlayAll, modifier = Modifier.tvFocusRing()) {
+            SplitLeadingButton(onClick = onPlayAll, modifier = Modifier.tvFocusRing(splitLeadingFocusShape(), ConnectedFocusScale)) {
                 Icon(Icons.Filled.PlayArrow, null, Modifier.size(SplitButtonDefaults.LeadingIconSize))
                 Spacer(Modifier.width(8.dp))
                 Text(label)
@@ -322,12 +343,12 @@ fun PlayAllSplitButton(
         trailingButton = {
             if (hasMenu) {
                 Box {
-                    SplitButtonDefaults.TrailingButton(
+                    SplitTrailingButton(
                         checked = expanded,
                         onCheckedChange = { expanded = it },
                         modifier = Modifier
                             .focusRequester(menuFocus)
-                            .tvFocusRing()
+                            .tvFocusRing(splitTrailingFocusShape(expanded), ConnectedFocusScale)
                             // 这是展开菜单的开关，读“已展开 / 已收起”比“已选中”更贴切
                             .semantics {
                                 contentDescription = "更多播放方式"

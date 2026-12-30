@@ -1,6 +1,7 @@
 package com.github.mytv.music.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -45,12 +46,9 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -68,16 +66,41 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.CollectionSearchField
+import com.github.mytv.music.ui.components.FilledTonalIconButton
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconToggleButton
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalOverlayPadding
+import com.github.mytv.music.ui.components.PinnedAboveList
+import com.github.mytv.music.ui.components.PlatformBadge
+import com.github.mytv.music.ui.components.PlayAllSplitButton
+import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.SelectionBar
+import com.github.mytv.music.ui.components.SelectionPredictiveBack
+import com.github.mytv.music.ui.components.SelectionState
+import com.github.mytv.music.ui.components.SkeletonRows
+import com.github.mytv.music.ui.components.SongRow
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.TintedGradient
+import com.github.mytv.music.ui.components.distinctKeys
+import com.github.mytv.music.ui.components.filterCollectionSongs
+import com.github.mytv.music.ui.components.rememberRowSwipe
+import com.github.mytv.music.ui.components.rememberSearchFocus
+import com.github.mytv.music.ui.components.rememberSearchListState
+import com.github.mytv.music.ui.components.selectionBackPreview
+import com.github.mytv.music.ui.components.sharedCollectionCover
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -100,23 +123,6 @@ import com.github.mytv.music.ui.charts.SongAction
 import com.github.mytv.music.ui.charts.SongActionsSheet
 import com.github.mytv.music.ui.charts.TvDefaultFocus
 import com.github.mytv.music.ui.charts.rememberCoverTint
-import com.github.mytv.music.ui.components.CollectionSearchField
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.filterCollectionSongs
-import com.github.mytv.music.ui.components.LocalOverlayPadding
-import com.github.mytv.music.ui.components.PlatformBadge
-import com.github.mytv.music.ui.components.PlayAllSplitButton
-import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.SelectionBar
-import com.github.mytv.music.ui.components.SelectionPredictiveBack
-import com.github.mytv.music.ui.components.SelectionState
-import com.github.mytv.music.ui.components.selectionBackPreview
-import com.github.mytv.music.ui.components.sharedCollectionCover
-import com.github.mytv.music.ui.components.SkeletonRows
-import com.github.mytv.music.ui.components.SongRow
-import com.github.mytv.music.ui.components.rememberRowSwipe
-import com.github.mytv.music.ui.components.distinctKeys
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.poster.CollectionPosterOps
 import com.github.mytv.music.ui.poster.CollectionPosterView
 import com.github.mytv.music.ui.poster.PosterExtraAction
@@ -130,7 +136,6 @@ import com.github.mytv.music.ui.artist.albumMetaLine
 import com.github.mytv.music.ui.artist.totalDurationLabel
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.style.TextAlign
 import com.github.mytv.music.data.Playlist
 
@@ -449,7 +454,16 @@ private fun PhoneCollection(
     val surface = MaterialTheme.colorScheme.surface
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    // 有关键词时列表只放结果，封面和操作行让开：结果紧跟在搜索框下面，不会被键盘挡住
+    val searching = searchQuery.isNotBlank()
+    val shownState = rememberSearchListState(searchQuery, listState)
+    val searchFocus = rememberSearchFocus(searchOpen)
+    // 顶栏和固定的搜索框共用一层底色，列表滚到它们下面时才变实
+    val barColor = animateColorAsState(
+        if (shownState.canScrollBackward) MaterialTheme.colorScheme.surfaceContainer else surface.copy(alpha = 0f),
+        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "collectionBar",
+    )
     val songKeys = remember(collection.songs) { distinctKeys(collection.songs) { it.key } }
     LaunchedEffect(state.locateRequestId, collection.songs, searchQuery) {
         val target = state.locateSongKey
@@ -468,7 +482,7 @@ private fun PhoneCollection(
             return@LaunchedEffect
         }
         val albumIntro = if (collection.kind == CollectionKind.Album && collection.album?.description?.isNotBlank() == true) 1 else 0
-        val headerCount = 2 + albumIntro + (if (searchOpen) 1 else 0) + (if (collection.error.isNotBlank()) 1 else 0)
+        val headerCount = 2 + albumIntro + (if (collection.error.isNotBlank()) 1 else 0)
         listState.scrollToItem(headerCount + index)
         actions.consumePlaybackLocate()
     }
@@ -481,7 +495,7 @@ private fun PhoneCollection(
                 // 专辑头部是竖排的（唱片封面在上），渐变拉长一些
                 .height(if (isAlbum) 620.dp else 380.dp)
                 .graphicsLayer {
-                    translationY = if (listState.firstVisibleItemIndex == 0) -listState.firstVisibleItemScrollOffset.toFloat() else -size.height
+                    translationY = if (!searching && listState.firstVisibleItemIndex == 0) -listState.firstVisibleItemScrollOffset.toFloat() else -size.height
                 }
                 .drawWithCache {
                     val fade = TintedGradient(Brush.verticalGradient(0f to Color.White, 1f to Color.Transparent))
@@ -491,86 +505,92 @@ private fun PhoneCollection(
                     }
                 },
         )
-        Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-            TopAppBar(
-                title = {
-                    AnimatedVisibility(collapsed, enter = fadeIn(), exit = fadeOut()) {
-                        Text(collection.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                },
-                actions = {
-                    IconButton(onClick = { onSearchOpen(!searchOpen) }, modifier = Modifier.tvFocusRing(CircleShape)) {
-                        Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, if (searchOpen) "关闭歌单内检索" else "歌单内检索")
-                    }
-                    ops.openPlaybackSettings?.let { open ->
-                        IconButton(onClick = open, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Tune, "换源设置") }
-                    }
-                    // 操作行已经放了播放全部、收藏、多选，海报视图的入口放顶栏
-                    IconButton(onClick = onPosterView, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.GridView, "海报视图") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = surface.copy(alpha = 0f),
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-                scrollBehavior = scroll,
-            )
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.drawBehind { drawRect(barColor.value) }) {
+                TopAppBar(
+                    title = {
+                        AnimatedVisibility(collapsed || searching, enter = fadeIn(), exit = fadeOut()) {
+                            Text(collection.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    },
+                    actions = {
+                        IconButton(onClick = { onSearchOpen(!searchOpen) }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                            Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, if (searchOpen) "关闭歌单内检索" else "歌单内检索")
+                        }
+                        ops.openPlaybackSettings?.let { open ->
+                            IconButton(onClick = open, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Tune, "换源设置") }
+                        }
+                        // 操作行已经放了播放全部、收藏、多选，海报视图的入口放顶栏
+                        IconButton(onClick = onPosterView, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.GridView, "海报视图") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                )
+                // 固定在顶栏下面，不放进列表：滑到哪里点搜索都能直接输入
+                if (searchOpen) {
+                    CollectionSearchField(
+                        searchQuery,
+                        onSearchQuery,
+                        Modifier.padding(horizontal = gutter).padding(bottom = 12.dp).focusRequester(searchFocus),
+                    )
+                }
+                if (searching && selection.active) {
+                    SelectionBarFor(selectionOps, Modifier.padding(horizontal = gutter).padding(bottom = 12.dp).selectionBackPreview(selection))
+                }
+            }
             LazyColumn(
                 Modifier.weight(1f),
-                state = listState,
+                state = shownState,
                 contentPadding = PaddingValues(bottom = overlay + 24.dp),
             ) {
-                item(key = "head", contentType = "head") {
-                    if (isAlbum) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 4.dp, bottom = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            VinylCover(collection.cover, collection.title, 208.dp, albumSpinning, tint)
-                            Spacer(Modifier.height(20.dp))
-                            AlbumTitleBlock(collection, actions, large = false, centered = true)
-                        }
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 4.dp, bottom = 18.dp),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            CollectionCover(collection, large = false)
-                            Column(Modifier.weight(1f)) { CollectionTitle(collection, large = false) }
-                        }
-                    }
-                }
-                item(key = "actions", contentType = "actions") {
-                    if (selection.active) {
-                        SelectionBarFor(selectionOps, Modifier.padding(horizontal = gutter).padding(bottom = 16.dp).selectionBackPreview(selection))
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = gutter).padding(bottom = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            // 专辑头部居中排，操作也居中
-                            horizontalArrangement = if (isAlbum) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
-                        ) {
-                            PlayAllSplitButton(
-                                onPlayAll = ops.playAll,
-                                onShuffle = ops.shuffle,
-                                onQueue = ops.queue,
-                                onSave = ops.save,
-                                label = playLabel(collection),
-                                saveLabel = saveLabel(collection),
-                            )
-                            SaveToggle(ops, saved, collection.kind == CollectionKind.Playlist)
-                            MultiSelectToggle(selection)
+                if (!searching) {
+                    item(key = "head", contentType = "head") {
+                        if (isAlbum) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 4.dp, bottom = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                VinylCover(collection.cover, collection.title, 208.dp, albumSpinning, tint)
+                                Spacer(Modifier.height(20.dp))
+                                AlbumTitleBlock(collection, actions, large = false, centered = true)
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 4.dp, bottom = 18.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                CollectionCover(collection, large = false)
+                                Column(Modifier.weight(1f)) { CollectionTitle(collection, large = false) }
+                            }
                         }
                     }
-                }
-                albumIntro(collection, horizontal = gutter)
-                if (searchOpen) {
-                    item(key = "collectionSearch", contentType = "search") {
-                        CollectionSearchField(searchQuery, onSearchQuery, Modifier.padding(horizontal = gutter).padding(bottom = 12.dp))
+                    item(key = "actions", contentType = "actions") {
+                        if (selection.active) {
+                            SelectionBarFor(selectionOps, Modifier.padding(horizontal = gutter).padding(bottom = 16.dp).selectionBackPreview(selection))
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(bottom = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                // 专辑头部居中排，操作也居中
+                                horizontalArrangement = if (isAlbum) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp),
+                            ) {
+                                PlayAllSplitButton(
+                                    onPlayAll = ops.playAll,
+                                    onShuffle = ops.shuffle,
+                                    onQueue = ops.queue,
+                                    onSave = ops.save,
+                                    label = playLabel(collection),
+                                    saveLabel = saveLabel(collection),
+                                )
+                                SaveToggle(ops, saved, collection.kind == CollectionKind.Playlist)
+                                MultiSelectToggle(selection)
+                            }
+                        }
                     }
+                    albumIntro(collection, horizontal = gutter)
                 }
                 collectionSongs(collection, actions, playingKey, songKeys, onMore, horizontal = gutter, selection = selection, query = searchQuery)
                 albumFooter(collection, actions, horizontal = gutter)
@@ -608,6 +628,8 @@ private fun TwoPaneCollection(
     val playFocus = remember { FocusRequester() }
     TvDefaultFocus(playFocus)
     val listState = rememberLazyListState()
+    val shownState = rememberSearchListState(searchQuery, listState)
+    val searchFocus = rememberSearchFocus(searchOpen)
     val songKeys = remember(collection.songs) { distinctKeys(collection.songs) { it.key } }
     LaunchedEffect(state.locateRequestId, collection.songs, searchQuery) {
         val target = state.locateSongKey
@@ -625,7 +647,7 @@ private fun TwoPaneCollection(
             if (!collection.loading) actions.consumePlaybackLocate()
             return@LaunchedEffect
         }
-        val headerCount = (if (searchOpen) 1 else 0) + (if (collection.error.isNotBlank()) 1 else 0)
+        val headerCount = if (collection.error.isNotBlank()) 1 else 0
         listState.scrollToItem(headerCount + index)
         actions.consumePlaybackLocate()
     }
@@ -745,18 +767,20 @@ private fun TwoPaneCollection(
                 }
             },
             end = {
-                LazyColumn(
-                    Modifier.fillMaxHeight(),
-                    state = listState,
-                    contentPadding = PaddingValues(top = LocalFoldPane.current.top(if (tv) 0.dp else 56.dp), bottom = overlay + 48.dp),
-                ) {
-                    if (searchOpen) {
-                        item(key = "collectionSearch", contentType = "search") {
-                            CollectionSearchField(searchQuery, onSearchQuery, Modifier.padding(bottom = 12.dp))
-                        }
+                PinnedAboveList(
+                    top = LocalFoldPane.current.top(if (tv) 0.dp else 56.dp),
+                    pinned = if (searchOpen) {
+                        { CollectionSearchField(searchQuery, onSearchQuery, Modifier.padding(bottom = 8.dp).focusRequester(searchFocus)) }
+                    } else null,
+                ) { top ->
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = shownState,
+                        contentPadding = PaddingValues(top = top, bottom = overlay + 48.dp),
+                    ) {
+                        collectionSongs(collection, actions, playingKey, songKeys, onMore, horizontal = 0.dp, selection = selection, query = searchQuery)
+                        albumFooter(collection, actions, horizontal = 0.dp)
                     }
-                    collectionSongs(collection, actions, playingKey, songKeys, onMore, horizontal = 0.dp, selection = selection, query = searchQuery)
-                    albumFooter(collection, actions, horizontal = 0.dp)
                 }
             },
         )
@@ -828,11 +852,11 @@ private fun PosterViewToggle(onClick: () -> Unit, size: androidx.compose.ui.unit
     }
 }
 
-/** 封面：榜单 20dp 圆角方形，歌单 28dp 圆角，专辑 16dp 圆角（与平台封面观感一致）。 */
+/** 封面：榜单用 Arch 裁切做装饰，歌单 28dp 圆角，专辑 16dp 圆角（与平台封面观感一致）。 */
 @Composable
 private fun CollectionCover(collection: CollectionUiState, large: Boolean) {
     val (size, shape) = when (collection.kind) {
-        CollectionKind.Chart -> (if (large) DpSize(240.dp, 240.dp) else DpSize(150.dp, 150.dp)) to (RoundedCornerShape(20.dp) as Shape)
+        CollectionKind.Chart -> (if (large) DpSize(240.dp, 270.dp) else DpSize(150.dp, 170.dp)) to MaterialShapes.Arch.toShape()
         CollectionKind.Album -> (if (large) DpSize(240.dp, 240.dp) else DpSize(140.dp, 140.dp)) to (RoundedCornerShape(16.dp) as Shape)
         // 歌手头像用圆形，和专辑、歌单的方形封面分开
         CollectionKind.Artist -> (if (large) DpSize(240.dp, 240.dp) else DpSize(140.dp, 140.dp)) to (CircleShape as Shape)

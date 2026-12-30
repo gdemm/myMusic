@@ -29,14 +29,10 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,19 +62,28 @@ import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.charts.TvDefaultFocus
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalSongSwipeEnv
+import com.github.mytv.music.ui.components.LocalSwipeNotifier
+import com.github.mytv.music.ui.components.SongRow
+import com.github.mytv.music.ui.components.SwipeDelete
+import com.github.mytv.music.ui.components.SwipeNotifier
+import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.distinctKeys
+import com.github.mytv.music.ui.components.rememberRowSwipe
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.local.LocalSongBadge
 import com.github.mytv.music.ui.local.LocalUnplayableSheets
 import com.github.mytv.music.ui.local.localSubtitle
 import com.github.mytv.music.ui.local.rememberLocalCopies
 import com.github.mytv.music.ui.local.rememberLocalUnplayableHost
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.SongRow
-import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.distinctKeys
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatTime
 import com.github.mytv.music.ui.theme.LocalAppearance
 import kotlinx.coroutines.delay
@@ -91,11 +96,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import com.github.mytv.music.ui.components.LocalSongSwipeEnv
-import com.github.mytv.music.ui.components.LocalSwipeNotifier
-import com.github.mytv.music.ui.components.SwipeDelete
-import com.github.mytv.music.ui.components.SwipeNotifier
-import com.github.mytv.music.ui.components.rememberRowSwipe
 import kotlinx.coroutines.launch
 
 /** 剩余时间，每秒刷新。返回 State，让调用方只在真正显示倒计时的位置读值。 */
@@ -216,7 +216,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
             ) {
                 FilledTonalButton(
                     onClick = { editing = false },
-                    modifier = Modifier.focusRequester(editDoneFocus).tvFocusRing(),
+                    modifier = Modifier.focusRequester(editDoneFocus).tvFocusRing(CircleShape),
                 ) {
                     Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -234,7 +234,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 // 随机开没开看填充色（读屏读状态），文字不跟着变长
                 FilledTonalButton(
                     onClick = { actions.transport("shuffle") },
-                    modifier = Modifier.tvFocusRing().semantics { stateDescription = if (state.shuffle) "已开" else "已关" },
+                    modifier = Modifier.tvFocusRing(CircleShape).semantics { stateDescription = if (state.shuffle) "已开" else "已关" },
                     colors = if (state.shuffle) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                     contentPadding = QueueModePadding,
                 ) {
@@ -244,7 +244,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 }
                 FilledTonalButton(
                     onClick = { actions.transport("repeat") },
-                    modifier = Modifier.tvFocusRing(),
+                    modifier = Modifier.tvFocusRing(CircleShape),
                     colors = if (repeat != RepeatMode.Off) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                     contentPadding = QueueModePadding,
                 ) {
@@ -284,7 +284,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 ) {
                     TextButton(
                         onClick = { editing = true },
-                        modifier = Modifier.tvFocusRing(),
+                        modifier = Modifier.tvFocusRing(CircleShape),
                         enabled = canEdit,
                     ) {
                         Icon(Icons.Filled.Edit, null, Modifier.size(18.dp))
@@ -523,7 +523,7 @@ fun SleepTimerSheet(state: MusicUiState, sleep: SleepTimerState, actions: MusicA
             if (sleep.active) {
                 TextButton(
                     onClick = { actions.cancelSleepTimer(); onDismiss() },
-                    modifier = Modifier.fillMaxWidth().tvFocusRing(),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(CircleShape),
                 ) { Text("取消定时") }
             }
         }

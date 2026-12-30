@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import com.github.mytv.music.ui.components.AppDialog
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -71,8 +74,6 @@ import com.github.mytv.music.data.sync.newPanelToken
 import com.github.mytv.music.ui.AppNav
 import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.karaoke.RequestLocalNetworkOnce
 import com.github.mytv.music.ui.library.InitialMergeDialog
 import com.github.mytv.music.ui.library.LocalNetworkHint
@@ -471,7 +472,7 @@ private fun TvInputSessionContent(
             Text("二维码已过期", color = MaterialTheme.colorScheme.error)
             Button(
                 onClick = onRetry,
-                modifier = Modifier.padding(top = 14.dp).tvFocusRing(),
+                modifier = Modifier.padding(top = 14.dp).tvFocusRing(CircleShape),
             ) { Text("重新生成二维码") }
         }
         is TvInputPanelUi.Ready -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -573,7 +574,7 @@ internal fun TvFieldInputDialog(
                 LocalNetworkHint(Modifier.padding(top = 12.dp))
                 FilledTonalButton(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).tvFocusRing(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).tvFocusRing(CircleShape),
                 ) { Text("关闭") }
             }
         }

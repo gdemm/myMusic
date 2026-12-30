@@ -65,14 +65,38 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.outlined.Cloud
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
+import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.ConnectedFocusScale
+import com.github.mytv.music.ui.components.DropdownMenuItem
+import com.github.mytv.music.ui.components.FilledIconButton
+import com.github.mytv.music.ui.components.FocusSurface
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppSnackbar
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalOverlayPadding
+import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.PlaylistGroupTabs
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.Skeleton
+import com.github.mytv.music.ui.components.SkeletonRows
+import com.github.mytv.music.ui.components.SplitLeadingButton
+import com.github.mytv.music.ui.components.SplitTrailingButton
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.splitLeadingFocusShape
+import com.github.mytv.music.ui.components.splitTrailingFocusShape
+import com.github.mytv.music.ui.components.tvCardFocus
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import com.github.mytv.music.ui.components.AppDropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +109,6 @@ import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -144,22 +167,6 @@ import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
 import com.github.mytv.music.ui.adaptive.FoldRow
 import com.github.mytv.music.ui.adaptive.LocalFoldPane
 import com.github.mytv.music.ui.adaptive.bottom
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.IconTone
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppSnackbar
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.LocalOverlayPadding
-import com.github.mytv.music.ui.components.PageScaffold
-import com.github.mytv.music.ui.components.PlaylistGroupTabs
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.Skeleton
-import com.github.mytv.music.ui.components.SkeletonRows
-import com.github.mytv.music.ui.components.tvCardFocus
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.relativeTime
 import com.github.mytv.music.ui.song
@@ -445,24 +452,26 @@ private fun PlaylistSortControls(
             }
         }
         val reverseLabel = if (order.reversed) "取消歌单反序" else "歌单反序"
-        Surface(
-            modifier = Modifier
-                .size(48.dp)
-                .tvFocusRing(CircleShape)
-                .combinedClickable(
-                    onClickLabel = reverseLabel,
-                    onLongClickLabel = reverseLabel,
-                    onClick = onReverse,
-                    onLongClick = onReverse,
-                )
-                .semantics {
-                    contentDescription = reverseLabel
-                    stateDescription = if (order.reversed) "已反序" else "正序"
-                },
-            shape = CircleShape,
-            color = if (order.reversed) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        TvFocusFill { fill ->
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .tvFocusRing(CircleShape)
+                    .clip(CircleShape)
+                    .background(if (order.reversed) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .then(fill.paint)
+                    .combinedClickable(
+                        onClickLabel = reverseLabel,
+                        onLongClickLabel = reverseLabel,
+                        onClick = onReverse,
+                        onLongClick = onReverse,
+                    )
+                    .semantics {
+                        contentDescription = reverseLabel
+                        stateDescription = if (order.reversed) "已反序" else "正序"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     Icons.Filled.SwapVert,
                     null,
@@ -1041,7 +1050,7 @@ private fun TvTile(
     body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier.heightIn(min = 140.dp).tvCardFocus(shape),
         shape = shape,
@@ -1078,7 +1087,7 @@ private fun TvRow(title: String, content: androidx.compose.foundation.lazy.LazyL
 private fun TvNewCard(onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Column(Modifier.width(150.dp)) {
-        Surface(
+        FocusSurface(
             onClick = onClick,
             modifier = Modifier.size(150.dp).tvCardFocus(shape),
             shape = shape,
@@ -1112,7 +1121,8 @@ private fun TvCard(
                     contentDescription = listOf(title, subtitle).filter { it.isNotBlank() }.joinToString("，")
                     if (playing) stateDescription = "正在播放"
                 }
-                .clickable(onClick = onClick),
+                // 焦点只看描边和放大，封面上不再盖一层状态色
+                .clickable(interactionSource = null, indication = null, onClick = onClick),
         ) { art() }
         Text(
             title,
@@ -1227,7 +1237,7 @@ private fun LibraryBento(
             Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
+            FocusSurface(
                 onClick = onFavorites,
                 modifier = Modifier
                     .weight(1.2f)
@@ -1285,7 +1295,7 @@ private fun LibraryBento(
 @Composable
 private fun SmallTile(title: String, detail: String, container: Color, content: Color, onClick: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(28.dp)
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().tvFocusRing(shape),
         shape = shape,
@@ -1295,7 +1305,7 @@ private fun SmallTile(title: String, detail: String, container: Color, content: 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             // 0.8 透明度在 tertiary / secondaryContainer 上只有约 4:1，14sp 正文要 4.5:1
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = content)
+            Text(detail, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -1322,7 +1332,7 @@ private fun LibraryBentoRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 喜欢那张要放播放键，比另外两张宽一点
-        Surface(
+        FocusSurface(
             onClick = onFavorites,
             modifier = Modifier.weight(1.3f).fillMaxHeight().heightIn(min = 96.dp).tvFocusRing(shape),
             shape = shape,
@@ -1398,7 +1408,7 @@ private fun androidx.compose.foundation.layout.RowScope.MiniTile(
     onClick: () -> Unit,
     shape: androidx.compose.ui.graphics.Shape,
 ) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 96.dp).tvFocusRing(shape),
         shape = shape,
@@ -1407,7 +1417,7 @@ private fun androidx.compose.foundation.layout.RowScope.MiniTile(
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(detail, style = MaterialTheme.typography.labelMedium, color = content)
+            Text(detail, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -1545,7 +1555,7 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
     SplitButton(
         modifier = modifier,
         leadingButton = {
-            SplitButtonDefaults.LeadingButton(onClick = menu.onCreate, modifier = Modifier.tvFocusRing()) {
+            SplitLeadingButton(onClick = menu.onCreate, modifier = Modifier.tvFocusRing(splitLeadingFocusShape(), ConnectedFocusScale)) {
                 Icon(Icons.Filled.Add, null, Modifier.size(SplitButtonDefaults.LeadingIconSize))
                 Spacer(Modifier.width(8.dp))
                 Text("新建歌单", maxLines = 1)
@@ -1553,10 +1563,10 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
         },
         trailingButton = {
             Box {
-                SplitButtonDefaults.TrailingButton(
+                SplitTrailingButton(
                     checked = expanded,
                     onCheckedChange = { expanded = it },
-                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing().semantics {
+                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(splitTrailingFocusShape(expanded), ConnectedFocusScale).semantics {
                         contentDescription = "更多新建方式"
                         stateDescription = if (expanded) "已展开" else "已收起"
                     },

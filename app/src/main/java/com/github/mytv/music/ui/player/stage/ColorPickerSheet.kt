@@ -23,11 +23,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -71,9 +69,11 @@ import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
 import com.github.mytv.music.data.RECENT_COLORS_LIMIT
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.FoldSide
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalSheetClose
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import kotlin.math.min
@@ -341,6 +341,7 @@ private fun HctTrack(
 ) {
     val scheme = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
+    val tv = LocalAppWindow.current.isTv
     val latest by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var focused by remember { mutableStateOf(false) }
@@ -351,6 +352,7 @@ private fun HctTrack(
             modifier
                 .weight(1f)
                 .height(34.dp)
+                .tvFocusRing(shape, scale = 1f)
                 .onFocusChanged { focused = it.isFocused }
                 .semantics {
                     contentDescription = label
@@ -397,7 +399,7 @@ private fun HctTrack(
                     .height(28.dp)
                     .clip(shape)
                     .background(Brush.horizontalGradient(stops))
-                    .then(if (focused) Modifier.border(3.dp, scheme.primary, shape) else Modifier),
+                    .then(if (focused && !tv) Modifier.border(3.dp, scheme.primary, shape) else Modifier),
             )
             val fraction = (value / max).coerceIn(0.0, 1.0).toFloat()
             Box(
